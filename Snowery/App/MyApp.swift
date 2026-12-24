@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// The entry point, like Program.cs. Creates the parts of the app and connects them.
+/// The entry point, like Program.cs.
 @main struct MyApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
+
     var body: some Scene {
         MenuBarExtra("Snowery", systemImage: "snowflake") {
             Button("Quit Snowery") {
@@ -10,6 +12,4 @@ import SwiftUI
             .keyboardShortcut("q")
         }
     }
-
-    // TODO(#4): create an OverlayWindow with a SnowScene
 }
