@@ -3,23 +3,55 @@ import Foundation
 
 /// The whole state of the game. Knows nothing about AppKit or SpriteKit.
 final class World {
+    /// A pile whose window has just disappeared.
+    struct HangingPile {
+        let surface: Surface
+        let pile: SnowPile
+        var age: TimeInterval = 0
+    }
+
     private(set) var windows: [WindowInfo] = []
-    private(set) var edges: [WindowEdge] = []
-    private(set) var piles: [WindowInfo.ID: SnowPile] = [:]
+    /// Everything snow can lie on, from front to back.
+    private(set) var surfaces: [Surface] = []
+    private(set) var piles: [Surface.ID: SnowPile] = [:]
     private(set) var snowflakes: [Snowflake] = []
+    private(set) var looseSnow: [LooseSnow] = []
     private(set) var penguins: [Penguin] = []
 
-    /// Goes up when the piles look different, so that we only redraw them when needed.
+    /// Piles that wait to learn if their window is gone or just on another desktop.
+    private(set) var hangingPiles: [Surface.ID: HangingPile] = [:]
+    /// Piles of windows on other desktops. They come back together with the window.
+    private var awayPiles: [Surface.ID: HangingPile] = [:]
+
+    /// Goes up when surfaces move, so the snow on them must be redrawn at once.
+    private(set) var surfacesVersion = 0
+    /// Goes up when the piles look different.
     private(set) var pilesVersion = 0
 
     private var size = CGSize.zero
-    private var timeSinceSettle = 0.0
+    private var dockFrame: CGRect?
+
+    private var time: TimeInterval = 0
+    private var lastWindowsChange: TimeInterval = 0
+    private var lastDesktopChange = -TimeInterval.infinity
+    private var timeSinceSettle: TimeInterval = 0
 
     /// More flakes look better but cost battery.
     private let snowflakeCount = 150
     private let snowPerFlake = 4.0
     private let maxPileHeight = 24.0
     private let settleInterval = 0.2
+
+    /// Snow breaks off in chunks this many columns wide.
+    private let chunkColumns = 4
+    /// With this many chunks in the air, new ones get bigger instead of more numerous.
+    private let manyChunks = 300
+    /// Slower windows keep their snow. Points per second.
+    private let calmWindowSpeed = 250.0
+    /// How long to wait for the news that the desktop has changed.
+    private let hangingTime = 0.3
+
+    // MARK: - News from the system
 
     /// Called when the screen size is known or has changed.
     func resize(to newSize: CGSize) {
@@ -29,37 +61,43 @@ final class World {
         snowflakes = (0..<snowflakeCount).map { _ in
             .random(in: size, y: .random(in: 0...max(size.height, 1)))
         }
+        updateSurfaces(elapsed: 0)
     }
 
     /// Called when a fresh list of windows arrives (less often than every frame).
     func windowsDidChange(_ newWindows: [WindowInfo]) {
+        // Windows are checked at least 4 times a second, so the move took no longer than that.
+        let elapsed = min(time - lastWindowsChange, 0.25)
+        lastWindowsChange = time
         windows = newWindows
-        edges = newWindows.indices.map { WindowEdge(window: newWindows[$0], windowsInFront: newWindows[..<$0]) }
-        updatePiles()
-        pilesVersion += 1
+        updateSurfaces(elapsed: elapsed)
     }
 
-    /// Keeps exactly one pile for every open window.
-    private func updatePiles() {
-        let ids = Set(windows.map(\.id))
-
-        piles = piles.filter { ids.contains($0.key) }
-
-        for window in windows {
-            let count = WindowEdge.columnCount(for: window)
-
-            if piles[window.id]?.heights.count != count {
-                piles[window.id] = SnowPile(width: count)
-            }
-        }
+    /// Nil if the Dock is hidden or not at the bottom of the screen.
+    func dockDidChange(_ newFrame: CGRect?) {
+        guard newFrame != dockFrame else { return }
+        dockFrame = newFrame
+        updateSurfaces(elapsed: 0)
     }
 
-    /// Called every frame.
+    /// The user has switched to another desktop, so missing windows are not closed.
+    func desktopDidChange() {
+        lastDesktopChange = time
+        awayPiles.merge(hangingPiles) { _, new in new }
+        hangingPiles = [:]
+        surfacesVersion += 1
+    }
+
+    // MARK: - Every frame
+
     func update(deltaTime: TimeInterval) {
         // After sleep or a hiccup the step could be huge, and flakes would jump.
         let deltaTime = min(deltaTime, 0.1)
+        time += deltaTime
 
+        dropHangingPiles(deltaTime: deltaTime)
         moveSnowflakes(deltaTime: deltaTime)
+        moveLooseSnow(deltaTime: deltaTime)
         settlePiles(deltaTime: deltaTime)
 
         for index in penguins.indices {
@@ -67,37 +105,55 @@ final class World {
         }
     }
 
+    private func dropHangingPiles(deltaTime: TimeInterval) {
+        for (id, var hanging) in hangingPiles {
+            hanging.age += deltaTime
+            if hanging.age < hangingTime {
+                hangingPiles[id] = hanging
+            } else {
+                hangingPiles[id] = nil
+                drop(hanging.pile, from: hanging.surface)
+                surfacesVersion += 1
+            }
+        }
+    }
+
     private func moveSnowflakes(deltaTime: TimeInterval) {
         for index in snowflakes.indices {
             let oldY = snowflakes[index].position.y
             snowflakes[index].move(deltaTime: deltaTime)
+            let position = snowflakes[index].position
 
-            if land(snowflakes[index], oldY: oldY) || snowflakes[index].position.y < 0 {
+            if snowflakes[index].canLand, let hit = landing(at: position, oldY: oldY) {
+                if let height = piles[hit.surface.id]?.heights[hit.column], height < maxPileHeight {
+                    piles[hit.surface.id]?.add(snowPerFlake, at: hit.column)
+                    pilesVersion += 1
+                }
+                snowflakes[index] = .random(in: size, y: size.height + 4)
+            } else if position.y < 0 {
                 snowflakes[index] = .random(in: size, y: size.height + 4)
             }
         }
     }
 
-    /// Adds the flake to a pile if it has just crossed the pile's surface.
-    private func land(_ flake: Snowflake, oldY: Double) -> Bool {
-        guard flake.canLand else { return false }
+    private func moveLooseSnow(deltaTime: TimeInterval) {
+        var stillFalling: [LooseSnow] = []
+        for var chunk in looseSnow {
+            let oldY = chunk.position.y
+            chunk.move(deltaTime: deltaTime)
+            chunk.position.x = clampToScreen(chunk.position.x)
 
-        for edge in edges {
-            guard let column = edge.column(at: flake.position.x),
-                  let heights = piles[edge.windowID]?.heights,
-                  heights.indices.contains(column)
-            else { continue }
-
-            let surface = edge.frame.maxY + heights[column]
-            guard oldY >= surface, flake.position.y < surface else { continue }
-
-            if heights[column] < maxPileHeight {
-                piles[edge.windowID]?.add(snowPerFlake, at: column)
-                pilesVersion += 1
+            if let hit = landing(at: chunk.position, oldY: oldY) {
+                spread(chunk.amount, on: hit.surface, around: hit.column)
+            } else if chunk.position.y < 0, let ground = surfaces.last {
+                // The ground here is covered by a window, but snow must not get lost.
+                let column = Int(chunk.position.x / Surface.columnWidth)
+                spread(chunk.amount, on: ground, around: column)
+            } else {
+                stillFalling.append(chunk)
             }
-            return true
         }
-        return false
+        looseSnow = stillFalling
     }
 
     private func settlePiles(deltaTime: TimeInterval) {
@@ -107,6 +163,184 @@ final class World {
 
         for id in piles.keys {
             piles[id]?.settle()
+            // Fallen snow can make a pile too high. It melts slowly, about 1 point per second.
+            piles[id]?.melt(above: maxPileHeight, by: 0.2)
         }
+        pilesVersion += 1
+    }
+
+    // MARK: - Surfaces
+
+    /// Keeps exactly one pile for every surface, and no snow disappears on the way.
+    private func updateSurfaces(elapsed: TimeInterval) {
+        let oldSurfaces = Dictionary(uniqueKeysWithValues: surfaces.map { ($0.id, $0) })
+        surfaces = makeSurfaces()
+
+        let ids = Set(surfaces.map(\.id))
+        for (id, old) in oldSurfaces where !ids.contains(id) {
+            guard let pile = piles.removeValue(forKey: id) else { continue }
+            surfaceDidDisappear(old, pile: pile)
+        }
+
+        for surface in surfaces {
+            if let pile = piles[surface.id], let old = oldSurfaces[surface.id] {
+                if old.columnCount != surface.columnCount {
+                    piles[surface.id] = fit(pile, from: old, to: surface)
+                } else {
+                    shakeOff(from: old, to: surface, elapsed: elapsed)
+                }
+            } else if let known = hangingPiles.removeValue(forKey: surface.id)
+                        ?? awayPiles.removeValue(forKey: surface.id) {
+                piles[surface.id] = known.surface.columnCount == surface.columnCount
+                    ? known.pile
+                    : fit(known.pile, from: known.surface, to: surface)
+            } else {
+                piles[surface.id] = SnowPile(width: surface.columnCount)
+            }
+        }
+        surfacesVersion += 1
+    }
+
+    private func makeSurfaces() -> [Surface] {
+        guard size != .zero else { return [] }
+
+        // The Dock is always in front of windows.
+        var frames: [(id: Surface.ID, frame: CGRect)] = []
+        if let dockFrame {
+            frames.append((.dock, dockFrame))
+        }
+        frames += windows.map { (.window($0.id), $0.frame) }
+        frames.append((.ground, CGRect(x: 0, y: -10, width: size.width, height: 10)))
+
+        return frames.indices.map { index in
+            Surface(
+                id: frames[index].id,
+                frame: frames[index].frame,
+                framesInFront: frames[..<index].map(\.frame)
+            )
+        }
+    }
+
+    private func surfaceDidDisappear(_ surface: Surface, pile: SnowPile) {
+        guard case .window = surface.id else {
+            drop(pile, from: surface)
+            return
+        }
+        let hanging = HangingPile(surface: surface, pile: pile)
+        if time - lastDesktopChange < 1 {
+            awayPiles[surface.id] = hanging
+        } else {
+            hangingPiles[surface.id] = hanging
+        }
+    }
+
+    // MARK: - Breaking piles apart
+
+    /// The window is gone, so all of its snow falls.
+    private func drop(_ pile: SnowPile, from surface: Surface) {
+        var pile = pile
+        for columns in chunks(of: pile) {
+            // A small hop makes the pile crumble instead of falling as one plank.
+            let velocity = CGVector(dx: .random(in: -40...40), dy: .random(in: 40...160))
+            breakOff(columns, of: &pile, on: surface, velocity: velocity)
+        }
+    }
+
+    /// The faster the window moves, the more snow stays behind.
+    private func shakeOff(from old: Surface, to new: Surface, elapsed: TimeInterval) {
+        let dx = new.frame.minX - old.frame.minX
+        let dy = new.frame.maxY - old.frame.maxY
+        let distance = hypot(dx, dy)
+        guard distance > 0, var pile = piles[new.id] else { return }
+
+        let speed = distance / max(elapsed, 1.0 / 60)
+        guard speed > calmWindowSpeed else { return }
+
+        let chance = min(distance / 500 * min(speed / 1000, 2), 0.9)
+        // Snow follows the window a little, but not faster than it could be thrown.
+        let push = min(speed, 600) * 0.3 / distance
+
+        for columns in chunks(of: pile) where Double.random(in: 0..<1) < chance {
+            let velocity = CGVector(
+                dx: dx * push + .random(in: -30...30),
+                dy: max(dy * push, 0) + .random(in: 0...60)
+            )
+            breakOff(columns, of: &pile, on: old, velocity: velocity)
+        }
+        piles[new.id] = pile
+    }
+
+    /// The surface has a new width. Snow stays where it was on the screen,
+    /// and what is now outside of the surface falls.
+    private func fit(_ pile: SnowPile, from old: Surface, to new: Surface) -> SnowPile {
+        let shift = Int(((old.frame.minX - new.frame.minX) / Surface.columnWidth).rounded())
+        var pile = pile
+        var result = SnowPile(width: new.columnCount)
+
+        for (column, height) in pile.heights.enumerated() {
+            let newColumn = column + shift
+            if (0..<new.columnCount).contains(newColumn) {
+                result.add(height, at: newColumn)
+                _ = pile.remove(from: column..<column + 1)
+            }
+        }
+        drop(pile, from: old)
+        return result
+    }
+
+    private func chunks(of pile: SnowPile) -> [Range<Int>] {
+        let width = looseSnow.count < manyChunks ? chunkColumns : chunkColumns * 4
+        return stride(from: 0, to: pile.heights.count, by: width).map { start in
+            start..<min(start + width, pile.heights.count)
+        }
+    }
+
+    private func breakOff(_ columns: Range<Int>, of pile: inout SnowPile, on surface: Surface, velocity: CGVector) {
+        let amount = pile.remove(from: columns)
+        guard amount > 0 else { return }
+
+        let middle = Double(columns.lowerBound + columns.upperBound) / 2
+        looseSnow.append(LooseSnow(
+            position: CGPoint(
+                x: clampToScreen(surface.frame.minX + middle * Surface.columnWidth),
+                y: surface.frame.maxY + amount / Double(columns.count)
+            ),
+            velocity: velocity,
+            amount: amount
+        ))
+    }
+
+    // MARK: - Landing
+
+    /// The surface whose snow was crossed on the way down from `oldY`.
+    private func landing(at position: CGPoint, oldY: Double) -> (surface: Surface, column: Int)? {
+        for surface in surfaces {
+            guard let column = surface.column(at: position.x),
+                  let heights = piles[surface.id]?.heights,
+                  heights.indices.contains(column)
+            else { continue }
+
+            let top = surface.frame.maxY + heights[column]
+            if oldY >= top, position.y < top {
+                return (surface, column)
+            }
+        }
+        return nil
+    }
+
+    /// Splits the snow between a few columns, so that it doesn't land as a spike.
+    private func spread(_ amount: Double, on surface: Surface, around column: Int) {
+        let lastColumn = surface.columnCount - 1
+        guard lastColumn >= 0 else { return }
+
+        for offset in 0..<chunkColumns {
+            let target = min(max(column - 1 + offset, 0), lastColumn)
+            piles[surface.id]?.add(amount / Double(chunkColumns), at: target)
+        }
+        pilesVersion += 1
+    }
+
+    private func clampToScreen(_ x: Double) -> Double {
+        min(max(x, 0), max(size.width - Surface.columnWidth, 0))
     }
 }

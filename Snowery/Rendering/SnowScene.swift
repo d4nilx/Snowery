@@ -5,9 +5,11 @@ final class SnowScene: SKScene {
     private let world: World
     private let pilesNode = SKShapeNode()
     private var flakeNodes: [SKSpriteNode] = []
+    private var chunkNodes: [SKSpriteNode] = []
+    private lazy var snowTexture = makeSnowTexture()
 
     private var lastUpdate: TimeInterval?
-    private var drawnWindows: [WindowInfo] = []
+    private var drawnSurfacesVersion = 0
     private var drawnPilesVersion = 0
     private var lastPilesDraw: TimeInterval = 0
 
@@ -55,6 +57,7 @@ final class SnowScene: SKScene {
         lastUpdate = currentTime
 
         drawSnowflakes()
+        drawLooseSnow()
         drawPilesIfNeeded(currentTime)
     }
 
@@ -70,16 +73,33 @@ final class SnowScene: SKScene {
     /// All flakes share one texture, so the GPU can draw them in one go.
     private func createFlakeNodes() {
         removeChildren(in: flakeNodes)
-        let texture = makeFlakeTexture()
         flakeNodes = world.snowflakes.indices.map { index in
             let side = index.isMultiple(of: 3) ? 6.0 : 4.0
-            return SKSpriteNode(texture: texture, size: CGSize(width: side, height: side))
+            return SKSpriteNode(texture: snowTexture, size: CGSize(width: side, height: side))
         }
         flakeNodes.forEach(addChild)
     }
 
+    private func drawLooseSnow() {
+        while chunkNodes.count < world.looseSnow.count {
+            let node = SKSpriteNode(texture: snowTexture)
+            chunkNodes.append(node)
+            addChild(node)
+        }
+        for (index, node) in chunkNodes.enumerated() {
+            // Unused nodes stay hidden until the next avalanche.
+            node.isHidden = index >= world.looseSnow.count
+            guard !node.isHidden else { continue }
+
+            let chunk = world.looseSnow[index]
+            let side = min(4 + (chunk.amount.squareRoot() / pixelSize).rounded() * pixelSize, 16)
+            node.size = CGSize(width: side, height: side)
+            node.position = chunk.position
+        }
+    }
+
     /// A white square with a pale blue border.
-    private func makeFlakeTexture() -> SKTexture {
+    private func makeSnowTexture() -> SKTexture {
         let image = NSImage(size: CGSize(width: 4, height: 4), flipped: false) { [outlineColor] rect in
             outlineColor.setFill()
             rect.fill()
@@ -93,31 +113,33 @@ final class SnowScene: SKScene {
     }
 
     private func drawPilesIfNeeded(_ currentTime: TimeInterval) {
-        guard world.pilesVersion != drawnPilesVersion else { return }
-
         // Moving windows must take their snow along at once, growing snow can wait.
-        let windowsMoved = world.windows != drawnWindows
-        guard windowsMoved || currentTime - lastPilesDraw >= pilesDrawInterval else { return }
+        let surfacesMoved = world.surfacesVersion != drawnSurfacesVersion
+        let pilesChanged = world.pilesVersion != drawnPilesVersion
+        guard surfacesMoved || pilesChanged && currentTime - lastPilesDraw >= pilesDrawInterval else { return }
 
-        drawnWindows = world.windows
+        drawnSurfacesVersion = world.surfacesVersion
         drawnPilesVersion = world.pilesVersion
         lastPilesDraw = currentTime
 
         let path = CGMutablePath()
-        for edge in world.edges {
-            guard let pile = world.piles[edge.windowID] else { continue }
-            addPile(pile, on: edge, to: path)
+        for surface in world.surfaces {
+            guard let pile = world.piles[surface.id] else { continue }
+            addPile(pile, on: surface, to: path)
+        }
+        for hanging in world.hangingPiles.values {
+            addPile(hanging.pile, on: hanging.surface, to: path)
         }
         pilesNode.path = path
     }
 
     /// Adds one closed shape for every unbroken run of columns with snow.
-    private func addPile(_ pile: SnowPile, on edge: WindowEdge, to path: CGMutablePath) {
-        let bottom = edge.frame.maxY
+    private func addPile(_ pile: SnowPile, on surface: Surface, to path: CGMutablePath) {
+        let bottom = surface.frame.maxY
         var isDrawing = false
-        var x = edge.frame.minX
+        var x = surface.frame.minX
 
-        for (height, isVisible) in zip(pile.heights, edge.visibleColumns) {
+        for (height, isVisible) in zip(pile.heights, surface.visibleColumns) {
             let top = bottom + (height / pixelSize).rounded() * pixelSize
 
             if isVisible, top > bottom {
@@ -126,13 +148,13 @@ final class SnowScene: SKScene {
                     isDrawing = true
                 }
                 path.addLine(to: CGPoint(x: x, y: top))
-                path.addLine(to: CGPoint(x: x + WindowEdge.columnWidth, y: top))
+                path.addLine(to: CGPoint(x: x + Surface.columnWidth, y: top))
             } else if isDrawing {
                 path.addLine(to: CGPoint(x: x, y: bottom))
                 path.closeSubpath()
                 isDrawing = false
             }
-            x += WindowEdge.columnWidth
+            x += Surface.columnWidth
         }
 
         if isDrawing {
