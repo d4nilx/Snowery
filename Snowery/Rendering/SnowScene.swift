@@ -6,12 +6,19 @@ final class SnowScene: SKScene {
     private let pilesNode = SKShapeNode()
     private var flakeNodes: [SKSpriteNode] = []
     private var chunkNodes: [SKSpriteNode] = []
+    private var ballNodes: [SKSpriteNode] = []
     private lazy var snowTexture = makeSnowTexture()
+    private lazy var ballTexture = PixelArt.texture(PixelArt.snowball, palette: [
+        "o": outlineColor,
+        "w": .white,
+        "s": NSColor(red: 0.84, green: 0.92, blue: 0.98, alpha: 1),
+    ])
 
     private var lastUpdate: TimeInterval?
     private var drawnSurfacesVersion = 0
     private var drawnPilesVersion = 0
     private var lastPilesDraw: TimeInterval = 0
+    private var restingFrames = 0
 
     /// Growing snow is slow, so there is no need to redraw it every frame.
     private let pilesDrawInterval = 0.25
@@ -55,10 +62,23 @@ final class SnowScene: SKScene {
     override func update(_ currentTime: TimeInterval) {
         world.update(deltaTime: currentTime - (lastUpdate ?? currentTime))
         lastUpdate = currentTime
+        restingFrames = world.isAtRest ? restingFrames + 1 : 0
 
         drawSnowflakes()
         drawLooseSnow()
+        drawSnowballs()
         drawPilesIfNeeded(currentTime)
+
+        // A few extra frames make sure that the last change is on the screen.
+        if restingFrames > 10 {
+            view?.isPaused = true
+        }
+    }
+
+    /// Call after a pause, or the first step would be as long as the pause.
+    func resetClock() {
+        lastUpdate = nil
+        restingFrames = 0
     }
 
     private func drawSnowflakes() {
@@ -72,7 +92,7 @@ final class SnowScene: SKScene {
 
     /// All flakes share one texture, so the GPU can draw them in one go.
     private func createFlakeNodes() {
-        removeChildren(in: flakeNodes)
+        flakeNodes.forEach { $0.removeFromParent() }
         flakeNodes = world.snowflakes.indices.map { index in
             let side = index.isMultiple(of: 3) ? 6.0 : 4.0
             return SKSpriteNode(texture: snowTexture, size: CGSize(width: side, height: side))
@@ -98,6 +118,28 @@ final class SnowScene: SKScene {
         }
     }
 
+    private func drawSnowballs() {
+        let balls = world.snowballs + (world.heldSnowball.map { [$0] } ?? [])
+        while ballNodes.count < balls.count {
+            let node = SKSpriteNode(texture: ballTexture)
+            // In front of the snow.
+            node.zPosition = 1
+            ballNodes.append(node)
+            addChild(node)
+        }
+        for (index, node) in ballNodes.enumerated() {
+            node.isHidden = index >= balls.count
+            guard !node.isHidden else { continue }
+
+            let ball = balls[index]
+            node.size = CGSize(width: ball.radius * 2, height: ball.radius * 2)
+            node.position = ball.position
+            // Rolls as far as it moves. Quarter turns keep the pixels straight.
+            let turns = (ball.position.x / ball.radius / (.pi / 2)).rounded()
+            node.zRotation = -turns * .pi / 2
+        }
+    }
+
     /// A white square with a pale blue border.
     private func makeSnowTexture() -> SKTexture {
         let image = NSImage(size: CGSize(width: 4, height: 4), flipped: false) { [outlineColor] rect in
@@ -116,7 +158,8 @@ final class SnowScene: SKScene {
         // Moving windows must take their snow along at once, growing snow can wait.
         let surfacesMoved = world.surfacesVersion != drawnSurfacesVersion
         let pilesChanged = world.pilesVersion != drawnPilesVersion
-        guard surfacesMoved || pilesChanged && currentTime - lastPilesDraw >= pilesDrawInterval else { return }
+        let isDue = currentTime - lastPilesDraw >= pilesDrawInterval || restingFrames == 1
+        guard surfacesMoved || pilesChanged && isDue else { return }
 
         drawnSurfacesVersion = world.surfacesVersion
         drawnPilesVersion = world.pilesVersion

@@ -8,6 +8,8 @@ struct LooseSnow {
     var velocity: CGVector
     /// How much snow it carries, in the same units as `SnowPile.totalSnow`.
     let amount: Double
+    /// False for snow that is being cleared: it falls past everything and off the screen.
+    var canLand = true
 
     private static let gravity = 600.0
     private static let maxFallSpeed = 500.0
