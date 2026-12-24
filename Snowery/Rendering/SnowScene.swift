@@ -3,11 +3,23 @@ import SpriteKit
 /// Draws what World has decided. Has no logic of its own.
 final class SnowScene: SKScene {
     private let world: World
+    private let pilesNode = SKShapeNode()
+    private var flakeNodes: [SKSpriteNode] = []
+    private var chunkNodes: [SKSpriteNode] = []
+    private lazy var snowTexture = makeSnowTexture()
 
-    #if DEBUG
-    private let outlines = SKShapeNode()
-    private var outlinedWindows: [WindowInfo] = []
-    #endif
+    private var lastUpdate: TimeInterval?
+    private var drawnSurfacesVersion = 0
+    private var drawnPilesVersion = 0
+    private var lastPilesDraw: TimeInterval = 0
+
+    /// Growing snow is slow, so there is no need to redraw it every frame.
+    private let pilesDrawInterval = 0.25
+    /// Heights are rounded to this many points for the pixel-art look.
+    private let pixelSize = 2.0
+
+    /// Pale blue, so that white snow is visible on white windows.
+    private let outlineColor = NSColor(red: 0.62, green: 0.78, blue: 0.94, alpha: 1)
 
     init(world: World) {
         self.world = world
@@ -24,31 +36,130 @@ final class SnowScene: SKScene {
     override func didMove(to view: SKView) {
         backgroundColor = .clear
 
-        #if DEBUG
-        outlines.strokeColor = .cyan
-        outlines.lineWidth = 2
-        addChild(outlines)
-        #endif
+        pilesNode.fillColor = .white
+        pilesNode.strokeColor = outlineColor
+        pilesNode.lineWidth = 1
+        pilesNode.isAntialiased = false
+        addChild(pilesNode)
+
+        world.resize(to: size)
+    }
+
+    override func didChangeSize(_ oldSize: CGSize) {
+        // Also called while the scene is being created, when the size is not real yet.
+        guard view != nil else { return }
+        world.resize(to: size)
     }
 
     /// Called by SpriteKit every frame, like _Process in Godot.
     override func update(_ currentTime: TimeInterval) {
-        // TODO(#6): update World and redraw the snow
+        world.update(deltaTime: currentTime - (lastUpdate ?? currentTime))
+        lastUpdate = currentTime
 
-        #if DEBUG
-        updateOutlines()
-        #endif
+        drawSnowflakes()
+        drawLooseSnow()
+        drawPilesIfNeeded(currentTime)
     }
 
-    #if DEBUG
-    /// Shows which windows we see until there is snow to look at.
-    private func updateOutlines() {
-        guard world.windows != outlinedWindows else { return }
-        outlinedWindows = world.windows
+    private func drawSnowflakes() {
+        if flakeNodes.count != world.snowflakes.count {
+            createFlakeNodes()
+        }
+        for (node, flake) in zip(flakeNodes, world.snowflakes) {
+            node.position = flake.position
+        }
+    }
+
+    /// All flakes share one texture, so the GPU can draw them in one go.
+    private func createFlakeNodes() {
+        removeChildren(in: flakeNodes)
+        flakeNodes = world.snowflakes.indices.map { index in
+            let side = index.isMultiple(of: 3) ? 6.0 : 4.0
+            return SKSpriteNode(texture: snowTexture, size: CGSize(width: side, height: side))
+        }
+        flakeNodes.forEach(addChild)
+    }
+
+    private func drawLooseSnow() {
+        while chunkNodes.count < world.looseSnow.count {
+            let node = SKSpriteNode(texture: snowTexture)
+            chunkNodes.append(node)
+            addChild(node)
+        }
+        for (index, node) in chunkNodes.enumerated() {
+            // Unused nodes stay hidden until the next avalanche.
+            node.isHidden = index >= world.looseSnow.count
+            guard !node.isHidden else { continue }
+
+            let chunk = world.looseSnow[index]
+            let side = min(4 + (chunk.amount.squareRoot() / pixelSize).rounded() * pixelSize, 16)
+            node.size = CGSize(width: side, height: side)
+            node.position = chunk.position
+        }
+    }
+
+    /// A white square with a pale blue border.
+    private func makeSnowTexture() -> SKTexture {
+        let image = NSImage(size: CGSize(width: 4, height: 4), flipped: false) { [outlineColor] rect in
+            outlineColor.setFill()
+            rect.fill()
+            NSColor.white.setFill()
+            rect.insetBy(dx: 1, dy: 1).fill()
+            return true
+        }
+        let texture = SKTexture(image: image)
+        texture.filteringMode = .nearest
+        return texture
+    }
+
+    private func drawPilesIfNeeded(_ currentTime: TimeInterval) {
+        // Moving windows must take their snow along at once, growing snow can wait.
+        let surfacesMoved = world.surfacesVersion != drawnSurfacesVersion
+        let pilesChanged = world.pilesVersion != drawnPilesVersion
+        guard surfacesMoved || pilesChanged && currentTime - lastPilesDraw >= pilesDrawInterval else { return }
+
+        drawnSurfacesVersion = world.surfacesVersion
+        drawnPilesVersion = world.pilesVersion
+        lastPilesDraw = currentTime
 
         let path = CGMutablePath()
-        path.addRects(world.windows.map(\.frame))
-        outlines.path = path
+        for surface in world.surfaces {
+            guard let pile = world.piles[surface.id] else { continue }
+            addPile(pile, on: surface, to: path)
+        }
+        for hanging in world.hangingPiles.values {
+            addPile(hanging.pile, on: hanging.surface, to: path)
+        }
+        pilesNode.path = path
     }
-    #endif
+
+    /// Adds one closed shape for every unbroken run of columns with snow.
+    private func addPile(_ pile: SnowPile, on surface: Surface, to path: CGMutablePath) {
+        let bottom = surface.frame.maxY
+        var isDrawing = false
+        var x = surface.frame.minX
+
+        for (height, isVisible) in zip(pile.heights, surface.visibleColumns) {
+            let top = bottom + (height / pixelSize).rounded() * pixelSize
+
+            if isVisible, top > bottom {
+                if !isDrawing {
+                    path.move(to: CGPoint(x: x, y: bottom))
+                    isDrawing = true
+                }
+                path.addLine(to: CGPoint(x: x, y: top))
+                path.addLine(to: CGPoint(x: x + Surface.columnWidth, y: top))
+            } else if isDrawing {
+                path.addLine(to: CGPoint(x: x, y: bottom))
+                path.closeSubpath()
+                isDrawing = false
+            }
+            x += Surface.columnWidth
+        }
+
+        if isDrawing {
+            path.addLine(to: CGPoint(x: x, y: bottom))
+            path.closeSubpath()
+        }
+    }
 }

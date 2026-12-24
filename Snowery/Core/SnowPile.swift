@@ -19,6 +19,23 @@ struct SnowPile
         heights[x] += amount;
     }
     
+    /// Takes all the snow from these columns and returns how much it was.
+    mutating func remove(from columns: Range<Int>) -> Double {
+        var removed = 0.0
+        for x in columns.clamped(to: heights.indices) {
+            removed += heights[x]
+            heights[x] = 0
+        }
+        return removed
+    }
+
+    /// Lowers columns that are above the limit, but never below it.
+    mutating func melt(above limit: Double, by amount: Double) {
+        for x in heights.indices where heights[x] > limit {
+            heights[x] = max(limit, heights[x] - amount)
+        }
+    }
+
     mutating func settle() {
         guard heights.count >= 2 else { return }
 
