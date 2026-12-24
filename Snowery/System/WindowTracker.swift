@@ -1,11 +1,15 @@
+import Foundation
+
 /// Watches the windows and reports when something has changed.
 final class WindowTracker {
     private let source: WindowSource
-    private let onChange: ([WindowInfo]) -> Void
+    private let onChange: ([WindowInfo], TimeInterval) -> Void
     private var lastWindows: [WindowInfo] = []
+    private var lastCheck = ContinuousClock.now
     private var task: Task<Void, Never>?
 
-    init(source: WindowSource, onChange: @escaping ([WindowInfo]) -> Void) {
+    /// `onChange` receives the windows and the seconds since the previous check.
+    init(source: WindowSource, onChange: @escaping ([WindowInfo], TimeInterval) -> Void) {
         self.source = source
         self.onChange = onChange
     }
@@ -28,11 +32,15 @@ final class WindowTracker {
 
     /// Returns how long to wait before the next check: short while windows move, long when they rest.
     private func check() -> Duration {
+        let now = ContinuousClock.now
+        let elapsed = (now - lastCheck) / .seconds(1)
+        lastCheck = now
+
         let windows = source.currentWindows()
         guard windows != lastWindows else { return .milliseconds(250) }
 
         lastWindows = windows
-        onChange(windows)
+        onChange(windows, elapsed)
         return .milliseconds(33)
     }
 }

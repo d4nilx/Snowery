@@ -10,12 +10,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let screen = NSScreen.primary else { return }
 
+        world.snowfall = savedSnowfall
         let overlay = OverlayWindow(screen: screen, scene: SnowScene(world: world))
         overlay.orderFrontRegardless()
         self.overlay = overlay
 
-        let tracker = WindowTracker(source: SystemWindowSource()) { [world] windows in
-            world.windowsDidChange(windows)
+        let tracker = WindowTracker(source: SystemWindowSource()) { [world] windows, elapsed in
+            world.windowsDidChange(windows, elapsed: elapsed)
+            overlay.wake()
         }
         tracker.start()
         self.tracker = tracker
@@ -42,9 +44,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func desktopDidChange() {
         world.desktopDidChange()
+        overlay?.wake()
     }
 
     @objc private func updateDock() {
         world.dockDidChange(dockReader.currentFrame())
+        overlay?.wake()
+    }
+
+    // MARK: - Menu
+
+    /// The menu saves the choice under this key.
+    static let snowfallKey = "snowfall"
+
+    private var savedSnowfall: Snowfall {
+        UserDefaults.standard.string(forKey: Self.snowfallKey).flatMap(Snowfall.init) ?? .normal
+    }
+
+    func setSnowfall(_ snowfall: Snowfall) {
+        world.snowfall = snowfall
+        overlay?.wake()
+    }
+
+    func clearSnow() {
+        world.clearSnow()
+        overlay?.wake()
     }
 }
