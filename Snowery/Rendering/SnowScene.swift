@@ -7,6 +7,8 @@ final class SnowScene: SKScene {
     private var flakeNodes: [SKSpriteNode] = []
     private var chunkNodes: [SKSpriteNode] = []
     private var ballNodes: [SKSpriteNode] = []
+    private var penguinNodes: [Penguin.ID: SKSpriteNode] = [:]
+    private var penguinTextures: [Penguin.Kind: [PenguinArt.Pose: SKTexture]] = [:]
     private lazy var snowTexture = makeSnowTexture()
     private lazy var ballTexture = PixelArt.texture(PixelArt.snowball, palette: [
         "o": outlineColor,
@@ -66,6 +68,7 @@ final class SnowScene: SKScene {
 
         drawSnowflakes()
         drawLooseSnow()
+        drawPenguins(currentTime)
         drawSnowballs()
         drawPilesIfNeeded(currentTime)
 
@@ -122,8 +125,8 @@ final class SnowScene: SKScene {
         let balls = world.snowballs + (world.heldSnowball.map { [$0] } ?? [])
         while ballNodes.count < balls.count {
             let node = SKSpriteNode(texture: ballTexture)
-            // In front of the snow.
-            node.zPosition = 1
+            // In front of the snow and the penguins.
+            node.zPosition = 2
             ballNodes.append(node)
             addChild(node)
         }
@@ -138,6 +141,59 @@ final class SnowScene: SKScene {
             let turns = (ball.position.x / ball.radius / (.pi / 2)).rounded()
             node.zRotation = -turns * .pi / 2
         }
+    }
+
+    private func drawPenguins(_ currentTime: TimeInterval) {
+        for (id, node) in penguinNodes where !world.penguins.contains(where: { $0.id == id }) {
+            node.removeFromParent()
+            penguinNodes[id] = nil
+        }
+
+        for penguin in world.penguins {
+            let node = penguinNodes[penguin.id] ?? makePenguinNode(penguin)
+            let texture = texture(for: penguin.kind, pose: pose(of: penguin, at: currentTime))
+            if node.texture !== texture {
+                node.texture = texture
+                node.size = CGSize(
+                    width: texture.size().width * PenguinArt.pixelSize,
+                    height: texture.size().height * PenguinArt.pixelSize
+                )
+            }
+            node.xScale = penguin.direction
+            // The feet sink into the snow a little.
+            node.position = CGPoint(x: penguin.position.x, y: penguin.position.y - PenguinArt.pixelSize)
+        }
+    }
+
+    private func makePenguinNode(_ penguin: Penguin) -> SKSpriteNode {
+        let node = SKSpriteNode()
+        // The position is between the feet.
+        node.anchorPoint = CGPoint(x: 0.5, y: 0)
+        node.zPosition = 1
+        penguinNodes[penguin.id] = node
+        addChild(node)
+        return node
+    }
+
+    private func pose(of penguin: Penguin, at currentTime: TimeInterval) -> PenguinArt.Pose {
+        switch penguin.state {
+        case .falling: return .falling
+        case .lying: return .lying
+        case .walking:
+            // On skates you glide.
+            guard penguin.kind != .skater else { return .standing }
+            // Faster penguins take more steps.
+            let stepsPerSecond = 2 + penguin.kind.speed / 12
+            return Int(currentTime * stepsPerSecond).isMultiple(of: 2) ? .leaningLeft : .leaningRight
+        }
+    }
+
+    /// Every texture is drawn once, when it is needed for the first time.
+    private func texture(for kind: Penguin.Kind, pose: PenguinArt.Pose) -> SKTexture {
+        if let texture = penguinTextures[kind]?[pose] { return texture }
+        let texture = PenguinArt.texture(for: kind, pose: pose)
+        penguinTextures[kind, default: [:]][pose] = texture
+        return texture
     }
 
     /// A white square with a pale blue border.

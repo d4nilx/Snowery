@@ -20,6 +20,8 @@ final class World {
     /// The ball that the user is rolling right now.
     private(set) var heldSnowball: Snowball?
     private(set) var penguins: [Penguin] = []
+    /// What every penguin stands on. Falling penguins are not in here.
+    private var penguinSurfaces: [Penguin.ID: Surface.ID] = [:]
 
     /// Piles that wait to learn if their window is gone or just on another desktop.
     private(set) var hangingPiles: [Surface.ID: HangingPile] = [:]
@@ -38,6 +40,7 @@ final class World {
     private var time: TimeInterval = 0
     private var lastDesktopChange = -TimeInterval.infinity
     private var timeSinceSettle: TimeInterval = 0
+    private var timeToNextPenguin: TimeInterval = 3
     /// The last time something moved that we have to draw.
     private var lastActivity: TimeInterval = 0
 
@@ -61,6 +64,17 @@ final class World {
         didSet { addMissingSnowflakes() }
     }
 
+    var wantsPenguins = true {
+        didSet {
+            guard !wantsPenguins else { return }
+            penguins = []
+            penguinSurfaces = [:]
+        }
+    }
+
+    /// Penguins don't fit on anything narrower.
+    private let minWalkWidth = 60.0
+
     /// True when nothing moves, so there is no need to draw new frames.
     var isAtRest: Bool {
         !isMoving && time - lastActivity > restDelay
@@ -68,7 +82,7 @@ final class World {
 
     private var isMoving: Bool {
         !snowflakes.isEmpty || !looseSnow.isEmpty || !hangingPiles.isEmpty
-            || !snowballs.isEmpty || heldSnowball != nil
+            || !snowballs.isEmpty || heldSnowball != nil || wantsPenguins
     }
 
     // MARK: - News from the system
@@ -178,9 +192,8 @@ final class World {
         moveSnowballs(deltaTime: deltaTime)
         settlePiles(deltaTime: deltaTime)
 
-        for index in penguins.indices {
-            penguins[index].update(deltaTime: deltaTime, windows: windows)
-        }
+        addPenguinIfNeeded(deltaTime: deltaTime)
+        movePenguins(deltaTime: deltaTime)
     }
 
     private func dropHangingPiles(deltaTime: TimeInterval) {
@@ -258,7 +271,7 @@ final class World {
         for index in snowballs.indices {
             snowballs[index].update(deltaTime: deltaTime)
         }
-        snowballs.removeAll { $0.isGone(from: size) }
+        snowballs.removeAll { $0.isGone(from: size) || hitPenguin(with: $0) }
     }
 
     /// Takes the snow that the ball touches on its way and returns how much it was.
@@ -305,6 +318,117 @@ final class World {
         pilesVersion += 1
     }
 
+    // MARK: - Penguins
+
+    /// They come out one after another until the whole gang is here.
+    private func addPenguinIfNeeded(deltaTime: TimeInterval) {
+        guard wantsPenguins, let kind = Penguin.Kind.allCases.first(where: { kind in
+            !penguins.contains { $0.kind == kind }
+        }) else { return }
+
+        timeToNextPenguin -= deltaTime
+        guard timeToNextPenguin <= 0 else { return }
+
+        // Not on the ground: there are more interesting places as long as there are windows.
+        let places = surfaces.filter { $0.id != .ground }.shuffled() + surfaces.filter { $0.id == .ground }
+        for surface in places {
+            let x = Double.random(in: surface.frame.minX...surface.frame.maxX)
+            guard let footing = footing(on: surface, at: x) else { continue }
+
+            let margin = kind.size.width / 2
+            let position = CGPoint(x: min(max(x, footing.minX + margin), footing.maxX - margin), y: footing.y)
+            let penguin = Penguin(id: penguins.count, kind: kind, position: position)
+            penguins.append(penguin)
+            penguinSurfaces[penguin.id] = surface.id
+            timeToNextPenguin = .random(in: 3...8)
+            return
+        }
+    }
+
+    private func movePenguins(deltaTime: TimeInterval) {
+        for index in penguins.indices {
+            let id = penguins[index].id
+            let oldY = penguins[index].position.y
+            penguins[index].update(deltaTime: deltaTime, footing: footing(for: penguins[index]))
+
+            guard penguins[index].state == .falling else { continue }
+            penguinSurfaces[id] = nil
+
+            let x = penguins[index].position.x
+            penguins[index].shift(by: clampToScreen(x) - x)
+
+            let position = penguins[index].position
+            if let hit = landing(at: position, oldY: oldY) {
+                land(index, on: hit.surface, column: hit.column)
+            } else if position.y < 0, let ground = surfaces.last {
+                land(index, on: ground, column: Int(position.x / Surface.columnWidth))
+            }
+        }
+    }
+
+    private func land(_ index: Int, on surface: Surface, column: Int) {
+        let heights = piles[surface.id]?.heights ?? []
+        let height = heights.indices.contains(column) ? heights[column] : 0
+        penguins[index].land(at: surface.frame.maxY + height)
+        penguinSurfaces[penguins[index].id] = surface.id
+    }
+
+    private func footing(for penguin: Penguin) -> Footing? {
+        guard let surfaceID = penguinSurfaces[penguin.id] else { return nil }
+        // Until we know if the window is really gone, the penguin waits together with the snow.
+        guard let surface = surfaces.first(where: { $0.id == surfaceID }) ?? hangingPiles[surfaceID]?.surface
+        else { return nil }
+        return footing(on: surface, at: penguin.position.x)
+    }
+
+    /// Nil if this place is covered by another window or too narrow to walk.
+    private func footing(on surface: Surface, at x: Double) -> Footing? {
+        guard let column = surface.column(at: x) else { return nil }
+        let visible = surface.visibleColumns
+        // From the last covered column on the left to the first one on the right.
+        let first = visible[..<column].lastIndex(of: false).map { $0 + 1 } ?? 0
+        let end = visible[column...].firstIndex(of: false) ?? visible.count
+        // A window can stick out of the screen.
+        let minX = max(surface.frame.minX + Double(first) * Surface.columnWidth, 0)
+        let maxX = min(surface.frame.minX + Double(end) * Surface.columnWidth, size.width)
+        guard maxX - minX >= minWalkWidth else { return nil }
+
+        // The average of a few columns, so that the penguin doesn't shake on bumpy snow.
+        let heights = piles[surface.id]?.heights ?? hangingPiles[surface.id]?.pile.heights ?? []
+        let feet = heights[max(column - 2, 0)..<min(column + 3, heights.count)]
+        let height = feet.isEmpty ? 0 : feet.reduce(0, +) / Double(feet.count)
+        return Footing(y: surface.frame.maxY + height, minX: minX, maxX: maxX)
+    }
+
+    private func carryPenguins(on surfaceID: Surface.ID, by dx: Double) {
+        guard dx != 0 else { return }
+        for index in penguins.indices where penguinSurfaces[penguins[index].id] == surfaceID {
+            penguins[index].shift(by: dx)
+        }
+    }
+
+    /// The ball breaks on the first penguin it touches, and its snow buries the poor thing.
+    private func hitPenguin(with ball: Snowball) -> Bool {
+        guard let index = penguins.firstIndex(where: { $0.state == .walking && ball.hits($0.frame) })
+        else { return false }
+
+        penguins[index].getHit(by: ball)
+        penguinSurfaces[penguins[index].id] = nil
+
+        let chunkCount = 8
+        for _ in 0..<chunkCount {
+            looseSnow.append(LooseSnow(
+                position: CGPoint(x: clampToScreen(ball.position.x), y: ball.position.y),
+                velocity: CGVector(
+                    dx: ball.velocity.dx * 0.2 + .random(in: -120...120),
+                    dy: .random(in: 50...250)
+                ),
+                amount: ball.amount / Double(chunkCount)
+            ))
+        }
+        return true
+    }
+
     // MARK: - Surfaces
 
     /// Keeps exactly one pile for every surface, and no snow disappears on the way.
@@ -324,6 +448,7 @@ final class World {
                     piles[surface.id] = fit(pile, from: old, to: surface)
                 } else {
                     shakeOff(from: old, to: surface, elapsed: elapsed)
+                    carryPenguins(on: surface.id, by: surface.frame.minX - old.frame.minX)
                 }
             } else if let known = hangingPiles.removeValue(forKey: surface.id)
                         ?? awayPiles.removeValue(forKey: surface.id) {
