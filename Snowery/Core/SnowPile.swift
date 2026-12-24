@@ -28,11 +28,11 @@ struct SnowPile
             let difference = heights[x] - heights[x + 1]
 
             if difference > maxDifference {
-                let transfer = (difference - maxDifference) / 2
+                let transfer = (difference - maxDifference) / 4
                 changes[x] -= transfer
                 changes[x + 1] += transfer
             } else if difference < -maxDifference {
-                let transfer = (-difference - maxDifference) / 2
+                let transfer = (-difference - maxDifference) / 4
                 changes[x + 1] -= transfer
                 changes[x] += transfer
             }
