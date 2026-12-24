@@ -19,26 +19,27 @@ struct SnowPile
         heights[x] += amount;
     }
     
-    mutating func settle()
-    {
+    mutating func settle() {
         guard heights.count >= 2 else { return }
-        
-        for x in 0..<(heights.count - 1)
-        {
+
+        var changes = Array(repeating: 0.0, count: heights.count)
+
+        for x in 0..<(heights.count - 1) {
             let difference = heights[x] - heights[x + 1]
-            
-            if difference > maxDifference
-            {
+
+            if difference > maxDifference {
                 let transfer = (difference - maxDifference) / 2
-                heights[x] -= transfer
-                heights[x + 1] += transfer
-            }
-            else if difference < -maxDifference
-            {
+                changes[x] -= transfer
+                changes[x + 1] += transfer
+            } else if difference < -maxDifference {
                 let transfer = (-difference - maxDifference) / 2
-                heights[x + 1] -= transfer
-                heights[x] += transfer
+                changes[x + 1] -= transfer
+                changes[x] += transfer
             }
+        }
+
+        for x in heights.indices {
+            heights[x] += changes[x]
         }
     }
 }
