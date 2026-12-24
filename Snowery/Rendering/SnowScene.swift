@@ -6,7 +6,13 @@ final class SnowScene: SKScene {
     private let pilesNode = SKShapeNode()
     private var flakeNodes: [SKSpriteNode] = []
     private var chunkNodes: [SKSpriteNode] = []
+    private var ballNodes: [SKSpriteNode] = []
     private lazy var snowTexture = makeSnowTexture()
+    private lazy var ballTexture = PixelArt.texture(PixelArt.snowball, palette: [
+        "o": outlineColor,
+        "w": .white,
+        "s": NSColor(red: 0.84, green: 0.92, blue: 0.98, alpha: 1),
+    ])
 
     private var lastUpdate: TimeInterval?
     private var drawnSurfacesVersion = 0
@@ -60,6 +66,7 @@ final class SnowScene: SKScene {
 
         drawSnowflakes()
         drawLooseSnow()
+        drawSnowballs()
         drawPilesIfNeeded(currentTime)
 
         // A few extra frames make sure that the last change is on the screen.
@@ -108,6 +115,28 @@ final class SnowScene: SKScene {
             let side = min(4 + (chunk.amount.squareRoot() / pixelSize).rounded() * pixelSize, 16)
             node.size = CGSize(width: side, height: side)
             node.position = chunk.position
+        }
+    }
+
+    private func drawSnowballs() {
+        let balls = world.snowballs + (world.heldSnowball.map { [$0] } ?? [])
+        while ballNodes.count < balls.count {
+            let node = SKSpriteNode(texture: ballTexture)
+            // In front of the snow.
+            node.zPosition = 1
+            ballNodes.append(node)
+            addChild(node)
+        }
+        for (index, node) in ballNodes.enumerated() {
+            node.isHidden = index >= balls.count
+            guard !node.isHidden else { continue }
+
+            let ball = balls[index]
+            node.size = CGSize(width: ball.radius * 2, height: ball.radius * 2)
+            node.position = ball.position
+            // Rolls as far as it moves. Quarter turns keep the pixels straight.
+            let turns = (ball.position.x / ball.radius / (.pi / 2)).rounded()
+            node.zRotation = -turns * .pi / 2
         }
     }
 

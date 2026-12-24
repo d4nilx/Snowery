@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let dockReader = DockReader()
     private var overlay: OverlayWindow?
     private var tracker: WindowTracker?
+    private var cursorWatcher: CursorWatcher?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let screen = NSScreen.primary else { return }
@@ -24,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         updateDock()
         observeWorkspace()
+        connectMouse(to: overlay)
     }
 
     /// The resolution, the set of displays or the size of the Dock has changed.
@@ -50,6 +52,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func updateDock() {
         world.dockDidChange(dockReader.currentFrame())
         overlay?.wake()
+    }
+
+    private func connectMouse(to overlay: OverlayWindow) {
+        overlay.onMouseDown = { [world, weak overlay] point in
+            world.grabSnow(at: point)
+            overlay?.wake()
+        }
+        overlay.onMouseDragged = { [world] in world.dragSnowball(to: $0) }
+        overlay.onMouseUp = { [world] in world.throwSnowball() }
+
+        let watcher = CursorWatcher(
+            shouldCatch: { [world] in world.heldSnowball != nil || world.hasSnow(at: $0) },
+            onChange: { [weak overlay] isCatching in overlay?.ignoresMouseEvents = !isCatching }
+        )
+        watcher.start()
+        cursorWatcher = watcher
     }
 
     // MARK: - Menu

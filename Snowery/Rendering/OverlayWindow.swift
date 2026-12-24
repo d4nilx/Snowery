@@ -1,9 +1,14 @@
 import SpriteKit
 
-/// A transparent window above all the others. Clicks go through it.
+/// A transparent window above all the others. Clicks go through it, except over snow.
 final class OverlayWindow: NSPanel {
     private let snowView = SKView()
     private let scene: SnowScene
+
+    /// Like C# events, but with one listener. Points are in screen coordinates.
+    var onMouseDown: ((CGPoint) -> Void)?
+    var onMouseDragged: ((CGPoint) -> Void)?
+    var onMouseUp: (() -> Void)?
 
     init(screen: NSScreen, scene: SnowScene) {
         self.scene = scene
@@ -38,6 +43,17 @@ final class OverlayWindow: NSPanel {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(wake), name: NSWindow.didChangeOcclusionStateNotification, object: self)
         center.addObserver(self, selector: #selector(powerStateDidChange), name: .NSProcessInfoPowerStateDidChange, object: nil)
+    }
+
+    /// All events of the window come through here. We never become the key window,
+    /// so the usual mouseDown would not be called.
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown: onMouseDown?(convertPoint(toScreen: event.locationInWindow))
+        case .leftMouseDragged: onMouseDragged?(convertPoint(toScreen: event.locationInWindow))
+        case .leftMouseUp: onMouseUp?()
+        default: super.sendEvent(event)
+        }
     }
 
     /// Draws again if anyone can see it. The scene pauses itself when nothing moves.

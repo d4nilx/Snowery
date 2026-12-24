@@ -16,6 +16,9 @@ final class World {
     private(set) var piles: [Surface.ID: SnowPile] = [:]
     private(set) var snowflakes: [Snowflake] = []
     private(set) var looseSnow: [LooseSnow] = []
+    private(set) var snowballs: [Snowball] = []
+    /// The ball that the user is rolling right now.
+    private(set) var heldSnowball: Snowball?
     private(set) var penguins: [Penguin] = []
 
     /// Piles that wait to learn if their window is gone or just on another desktop.
@@ -30,6 +33,7 @@ final class World {
 
     private var size = CGSize.zero
     private var dockFrame: CGRect?
+    private var cursor = CGPoint.zero
 
     private var time: TimeInterval = 0
     private var lastDesktopChange = -TimeInterval.infinity
@@ -59,7 +63,12 @@ final class World {
 
     /// True when nothing moves, so there is no need to draw new frames.
     var isAtRest: Bool {
-        snowflakes.isEmpty && looseSnow.isEmpty && hangingPiles.isEmpty && time - lastActivity > restDelay
+        !isMoving && time - lastActivity > restDelay
+    }
+
+    private var isMoving: Bool {
+        !snowflakes.isEmpty || !looseSnow.isEmpty || !hangingPiles.isEmpty
+            || !snowballs.isEmpty || heldSnowball != nil
     }
 
     // MARK: - News from the system
@@ -114,6 +123,37 @@ final class World {
         surfacesVersion += 1
     }
 
+    /// True if there is enough snow here to grab it with the mouse.
+    func hasSnow(at point: CGPoint) -> Bool {
+        surfaces.contains { surface in
+            guard let column = surface.column(at: point.x),
+                  let heights = piles[surface.id]?.heights,
+                  heights.indices.contains(column),
+                  heights[column] >= 4
+            else { return false }
+            // Not right at the edge, or the user could not resize the window anymore.
+            return point.y > surface.frame.maxY + 2 && point.y < surface.frame.maxY + heights[column] + 4
+        }
+    }
+
+    func grabSnow(at point: CGPoint) {
+        guard hasSnow(at: point) else { return }
+        cursor = point
+        heldSnowball = Snowball(position: point)
+    }
+
+    /// Only remembers the place. The ball gets there in the next frame.
+    func dragSnowball(to point: CGPoint) {
+        cursor = point
+    }
+
+    func throwSnowball() {
+        guard var ball = heldSnowball else { return }
+        ball.release()
+        snowballs.append(ball)
+        heldSnowball = nil
+    }
+
     /// New flakes start above the screen, so that heavier snow arrives gradually.
     private func addMissingSnowflakes() {
         guard size != .zero else { return }
@@ -128,13 +168,14 @@ final class World {
         // After sleep or a hiccup the step could be huge, and flakes would jump.
         let deltaTime = min(deltaTime, 0.1)
         time += deltaTime
-        if !snowflakes.isEmpty || !looseSnow.isEmpty || !hangingPiles.isEmpty {
+        if isMoving {
             lastActivity = time
         }
 
         dropHangingPiles(deltaTime: deltaTime)
         moveSnowflakes(deltaTime: deltaTime)
         moveLooseSnow(deltaTime: deltaTime)
+        moveSnowballs(deltaTime: deltaTime)
         settlePiles(deltaTime: deltaTime)
 
         for index in penguins.indices {
@@ -204,6 +245,51 @@ final class World {
             }
         }
         looseSnow = stillFalling
+    }
+
+    private func moveSnowballs(deltaTime: TimeInterval) {
+        // Every frame, even if the cursor rests. Then the speed drops to zero and the throw is weak.
+        if var ball = heldSnowball {
+            let snow = collectSnow(from: ball.position, to: cursor, radius: ball.radius)
+            ball.roll(to: cursor, collecting: snow, deltaTime: deltaTime)
+            heldSnowball = ball
+        }
+
+        for index in snowballs.indices {
+            snowballs[index].update(deltaTime: deltaTime)
+        }
+        snowballs.removeAll { $0.isGone(from: size) }
+    }
+
+    /// Takes the snow that the ball touches on its way and returns how much it was.
+    private func collectSnow(from start: CGPoint, to end: CGPoint, radius: Double) -> Double {
+        // A fast cursor jumps far between two frames, so we walk the way in small steps.
+        let distance = hypot(end.x - start.x, end.y - start.y)
+        let steps = max(Int(distance / Surface.columnWidth), 1)
+        var collected = 0.0
+
+        for step in 0...steps {
+            let progress = Double(step) / Double(steps)
+            let x = start.x + (end.x - start.x) * progress
+            let y = start.y + (end.y - start.y) * progress
+
+            for surface in surfaces where y + radius >= surface.frame.maxY {
+                for offset in stride(from: -radius, through: radius, by: Surface.columnWidth) {
+                    guard let column = surface.column(at: x + offset),
+                          let heights = piles[surface.id]?.heights,
+                          heights.indices.contains(column),
+                          heights[column] > 0,
+                          y - radius <= surface.frame.maxY + heights[column]
+                    else { continue }
+                    collected += piles[surface.id]?.remove(from: column..<column + 1) ?? 0
+                }
+            }
+        }
+        if collected > 0 {
+            // The hole must follow the cursor at once.
+            surfacesVersion += 1
+        }
+        return collected
     }
 
     private func settlePiles(deltaTime: TimeInterval) {
