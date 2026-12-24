@@ -41,18 +41,17 @@ final class World {
 
     /// Keeps exactly one pile for every open window.
     private func updatePiles() {
-        // TODO(#6): 1. Remove the piles of windows that are gone.
-        //   Hint: piles.filter { id, pile in ... } returns a new dictionary with what is left.
-        //   Collect the ids first: Set(windows.map(\.id)) is like
-        //   windows.Select(w => w.Id).ToHashSet()
+        let ids = Set(windows.map(\.id))
 
-        // TODO(#6): 2. Add an empty pile for every window that has none.
-        //   Hint: piles[window.id] is nil when there is no such key,
-        //   and WindowEdge.columnCount(for: window) tells how wide the pile must be.
+        piles = piles.filter { ids.contains($0.key) }
 
-        // TODO(#6): 3. A resized window needs a new pile, because its width has changed.
-        //   Hint: compare piles[window.id]?.heights.count with the count from step 2.
-        //   If you look closely, one `if` covers both 2 and 3.
+        for window in windows {
+            let count = WindowEdge.columnCount(for: window)
+
+            if piles[window.id]?.heights.count != count {
+                piles[window.id] = SnowPile(width: count)
+            }
+        }
     }
 
     /// Called every frame.
