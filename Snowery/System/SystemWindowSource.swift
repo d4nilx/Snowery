@@ -1,9 +1,9 @@
 import AppKit
 
-/// Справжні вікна macOS.
+/// The real macOS windows.
 struct SystemWindowSource: WindowSource {
     func currentWindows() -> [WindowInfo] {
-        // TODO: крок 2 - CGWindowListCopyWindowInfo і перевернути вісь Y
+        // TODO(#5): call CGWindowListCopyWindowInfo and flip the Y axis
         []
     }
 }

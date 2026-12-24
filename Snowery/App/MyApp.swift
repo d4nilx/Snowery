@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Точка входу, як Program.cs. Тут створюємо й з'єднуємо частини програми.
+/// The entry point, like Program.cs. Creates the parts of the app and connects them.
 @main struct MyApp: App {
     var body: some Scene {
         MenuBarExtra("Snowery", systemImage: "snowflake") {
@@ -11,5 +11,5 @@ import SwiftUI
         }
     }
 
-    // TODO: крок 1 - створити OverlayWindow зі SnowScene
+    // TODO(#4): create an OverlayWindow with a SnowScene
 }

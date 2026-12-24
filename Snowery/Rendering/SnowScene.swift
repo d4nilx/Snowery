@@ -1,6 +1,6 @@
 import SpriteKit
 
-/// Малює те, що вирішив World. Власної логіки тут немає.
+/// Draws what World has decided. Has no logic of its own.
 final class SnowScene: SKScene {
-    // TODO: крок 4 - у update(_:) оновити World і перемалювати сніг
+    // TODO(#6): in update(_:), update World and redraw the snow
 }

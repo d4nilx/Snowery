@@ -12,6 +12,6 @@ struct Penguin: Identifiable {
     var state: State
 
     mutating func update(deltaTime: TimeInterval, windows: [WindowInfo]) {
-        // TODO: крок 5 - ходити по краю, падати, якщо вікно зникло
+        // TODO(#7): walk along the edge, fall if the window is gone
     }
 }

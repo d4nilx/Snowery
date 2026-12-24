@@ -1,5 +1,5 @@
-/// Звідки беремо вікна: справжня система або фейк для тестів.
+/// Where the windows come from: the real system, or a fake one for tests.
 protocol WindowSource {
-    /// Видимі вікна від переднього до заднього.
+    /// Visible windows, from front to back.
     func currentWindows() -> [WindowInfo]
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Чуже вікно на екрані. Координати: Y знизу вгору.
+/// Another app's window on the screen. Y points up.
 struct WindowInfo: Identifiable, Equatable {
     let id: Int
     var frame: CGRect
