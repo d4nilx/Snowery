@@ -1,0 +1,12 @@
+# macOS
+.DS_Store
+
+# Xcode: personal settings
+xcuserdata/
+
+# Build output
+build/
+DerivedData/
+
+# Swift Package Manager
+.build/
