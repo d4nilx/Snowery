@@ -7,6 +7,8 @@ final class SnowScene: SKScene {
     private var flakeNodes: [SKSpriteNode] = []
     private var chunkNodes: [SKSpriteNode] = []
     private var ballNodes: [SKSpriteNode] = []
+    private var penguinNodes: [Penguin.ID: SKSpriteNode] = [:]
+    private var penguinTextures: [Penguin.Kind: [PenguinArt.Pose: SKTexture]] = [:]
     private lazy var snowTexture = makeSnowTexture()
     private lazy var ballTexture = PixelArt.texture(PixelArt.snowball, palette: [
         "o": outlineColor,
@@ -60,12 +62,14 @@ final class SnowScene: SKScene {
 
     /// Called by SpriteKit every frame, like _Process in Godot.
     override func update(_ currentTime: TimeInterval) {
+        world.mouseDidMove(to: NSEvent.mouseLocation)
         world.update(deltaTime: currentTime - (lastUpdate ?? currentTime))
         lastUpdate = currentTime
         restingFrames = world.isAtRest ? restingFrames + 1 : 0
 
         drawSnowflakes()
         drawLooseSnow()
+        drawPenguins(currentTime)
         drawSnowballs()
         drawPilesIfNeeded(currentTime)
 
@@ -122,8 +126,8 @@ final class SnowScene: SKScene {
         let balls = world.snowballs + (world.heldSnowball.map { [$0] } ?? [])
         while ballNodes.count < balls.count {
             let node = SKSpriteNode(texture: ballTexture)
-            // In front of the snow.
-            node.zPosition = 1
+            // In front of the snow and the penguins.
+            node.zPosition = 2
             ballNodes.append(node)
             addChild(node)
         }
@@ -138,6 +142,78 @@ final class SnowScene: SKScene {
             let turns = (ball.position.x / ball.radius / (.pi / 2)).rounded()
             node.zRotation = -turns * .pi / 2
         }
+    }
+
+    private func drawPenguins(_ currentTime: TimeInterval) {
+        for (id, node) in penguinNodes where !world.penguins.contains(where: { $0.id == id }) {
+            node.removeFromParent()
+            penguinNodes[id] = nil
+        }
+
+        for penguin in world.penguins {
+            let node = penguinNodes[penguin.id] ?? makePenguinNode(penguin)
+            let pose = pose(of: penguin, at: currentTime)
+            let texture = texture(for: penguin.kind, pose: pose)
+            if node.texture !== texture {
+                node.texture = texture
+                node.size = CGSize(
+                    width: texture.size().width * PenguinArt.pixelSize,
+                    height: texture.size().height * PenguinArt.pixelSize
+                )
+            }
+            // The shovel and the letters over the sleeper stick out on the right, but the body stays in place.
+            let bodyWidth = pose == .special ? penguin.kind.size.width : node.size.width
+            node.anchorPoint = CGPoint(x: bodyWidth / 2 / node.size.width, y: 0)
+            // Letters must not be mirrored.
+            node.xScale = penguin.kind == .sleeper && pose == .special ? 1 : penguin.direction
+            // The feet sink into the snow a little.
+            node.position = CGPoint(
+                x: penguin.position.x,
+                y: penguin.position.y - PenguinArt.pixelSize + bounce(of: penguin, at: currentTime)
+            )
+        }
+    }
+
+    /// The foreman bobs up and down with every push of the shovel.
+    private func bounce(of penguin: Penguin, at currentTime: TimeInterval) -> Double {
+        guard case .shoveling = penguin.state else { return 0 }
+        return Int(currentTime * 5).isMultiple(of: 2) ? PenguinArt.pixelSize : 0
+    }
+
+    private func makePenguinNode(_ penguin: Penguin) -> SKSpriteNode {
+        let node = SKSpriteNode()
+        node.zPosition = 1
+        penguinNodes[penguin.id] = node
+        addChild(node)
+        return node
+    }
+
+    private func pose(of penguin: Penguin, at currentTime: TimeInterval) -> PenguinArt.Pose {
+        switch penguin.state {
+        case .falling: return .falling
+        case .lying: return .lying
+        case .sitting: return penguin.kind == .sleeper ? .special : .sitting
+        case .shoveling: return .special
+        case .climbing: return step(at: currentTime, perSecond: 6)
+        case .fleeing: return penguin.kind == .skater ? .standing : step(at: currentTime, perSecond: 14)
+        case .walking:
+            // On skates you glide.
+            guard penguin.kind != .skater else { return .standing }
+            // Faster penguins take more steps.
+            return step(at: currentTime, perSecond: 2 + penguin.kind.speed / 12)
+        }
+    }
+
+    private func step(at currentTime: TimeInterval, perSecond: Double) -> PenguinArt.Pose {
+        Int(currentTime * perSecond).isMultiple(of: 2) ? .leaningLeft : .leaningRight
+    }
+
+    /// Every texture is drawn once, when it is needed for the first time.
+    private func texture(for kind: Penguin.Kind, pose: PenguinArt.Pose) -> SKTexture {
+        if let texture = penguinTextures[kind]?[pose] { return texture }
+        let texture = PenguinArt.texture(for: kind, pose: pose)
+        penguinTextures[kind, default: [:]][pose] = texture
+        return texture
     }
 
     /// A white square with a pale blue border.

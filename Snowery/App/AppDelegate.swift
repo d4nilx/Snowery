@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let screen = NSScreen.primary else { return }
 
         world.snowfall = savedSnowfall
+        world.wantsPenguins = UserDefaults.standard.object(forKey: Self.penguinsKey) as? Bool ?? true
         let overlay = OverlayWindow(screen: screen, scene: SnowScene(world: world))
         overlay.orderFrontRegardless()
         self.overlay = overlay
@@ -72,8 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Menu
 
-    /// The menu saves the choice under this key.
+    /// The menu saves the choices under these keys.
     static let snowfallKey = "snowfall"
+    static let penguinsKey = "penguins"
 
     private var savedSnowfall: Snowfall {
         UserDefaults.standard.string(forKey: Self.snowfallKey).flatMap(Snowfall.init) ?? .normal
@@ -81,6 +83,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func setSnowfall(_ snowfall: Snowfall) {
         world.snowfall = snowfall
+        overlay?.wake()
+    }
+
+    func setPenguins(_ isOn: Bool) {
+        world.wantsPenguins = isOn
         overlay?.wake()
     }
 

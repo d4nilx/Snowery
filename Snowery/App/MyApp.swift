@@ -5,6 +5,7 @@ import SwiftUI
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     /// Saved between launches.
     @AppStorage(AppDelegate.snowfallKey) private var snowfall = Snowfall.normal
+    @AppStorage(AppDelegate.penguinsKey) private var showsPenguins = true
 
     var body: some Scene {
         MenuBarExtra("Snowery", systemImage: "snowflake") {
@@ -14,6 +15,8 @@ import SwiftUI
                 }
             }
             .pickerStyle(.inline)
+
+            Toggle("Penguins", isOn: $showsPenguins)
 
             Button("Clear Snow") {
                 appDelegate.clearSnow()
@@ -28,6 +31,9 @@ import SwiftUI
         }
         .onChange(of: snowfall) { _, newValue in
             appDelegate.setSnowfall(newValue)
+        }
+        .onChange(of: showsPenguins) { _, newValue in
+            appDelegate.setPenguins(newValue)
         }
     }
 }
