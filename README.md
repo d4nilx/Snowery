@@ -1,50 +1,92 @@
-# Snowery ❄️🐧
+<p align="center">
+  <img src="docs/images/banner.png" alt="Snowery: five pixel-art penguins in hats and scarves standing in the snow">
+</p>
 
-Snow that piles up on your Mac's open windows, and pixel-art penguins that live on top of it.
+<p align="center">
+  <b>Snow piles up on your real Mac windows. Penguins live on your Dock.</b><br>
+  Close a window while one of them is on it, and down it goes.
+</p>
 
-> **Status:** early days. The project structure is in place; the snow and the penguins are not there yet.
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-27.3%2B-1E2742" alt="macOS 27.3 or later">
+  <img src="https://img.shields.io/badge/Swift-AppKit%20%2B%20SpriteKit-F7A325" alt="Swift, AppKit and SpriteKit">
+  <img src="https://img.shields.io/badge/dependencies-none-4DB66A" alt="No dependencies">
+  <img src="https://img.shields.io/badge/built%20with-Claude-9B6BDF" alt="Built with Claude">
+</p>
 
-## The idea
+<p align="center">
+  <a href="#install">Install</a> · <a href="#meet-the-gang">Meet the gang</a> · <a href="#things-to-try">Things to try</a> · <a href="#how-it-works">How it works</a>
+</p>
 
-Snowery draws a transparent layer over your desktop. Snow falls and settles on the top edges of your real windows, and penguins in hats and scarves walk along them. Close a window and its penguins tumble down to the Dock.
+<p align="center">
+  <img src="docs/images/demo.gif" width="720" alt="A penguin shovels snow off a window while the others run from the cursor on the Dock. The window closes and the penguin falls.">
+</p>
+<p align="center"><sub>Drawn by the game's own code on a sample desktop.</sub></p>
 
-It should feel alive without getting in the way: clicks pass straight through, and battery life matters more than extra effects.
+## Meet the gang
 
-## Roadmap
+| <img src="docs/images/foreman.png" width="110" alt="Penguin in a red hat with a shovel"> | <img src="docs/images/sleeper.png" width="110" alt="Sleeping penguin in a blue hat"> | <img src="docs/images/prankster.png" width="110" alt="Winking penguin in a green hat"> | <img src="docs/images/skater.png" width="110" alt="Penguin with purple earmuffs on skates"> | <img src="docs/images/kid.png" width="110" alt="Small penguin in a big yellow hat"> |
+|:---:|:---:|:---:|:---:|:---:|
+| **The Foreman** | **The Sleeper** | **The Prankster** | **The Skater** | **The Kid** |
+| Climbs up every few minutes to shovel your windows | Walks a little, naps a lot | Always winking, always up to something | The fastest one on the Dock | Small penguin, big hat |
 
-- [x] Project structure
-- [ ] Transparent, click-through overlay
-- [ ] Tracking the position of open windows
-- [ ] Snow that falls and piles up
-- [ ] A penguin that walks and falls
-- [ ] Penguins that run away from the cursor
-- [ ] Snow shovels, snowball fights and ice skating
+## Things to try
 
-## Built with
+- ❄️ **Leave a window alone** and watch the snow build up on it.
+- 💨 **Drag a window fast** to shake the snow off.
+- ☃️ **Drag through the snow** to roll a snowball, then let go to throw it.
+- 🎯 **Hit a penguin.** It gets back up. Eventually.
+- 🖱️ **Chase the gang** along the Dock with your cursor.
+- 🐧 **Close the window** the Foreman is cleaning.
 
-Swift, AppKit and SpriteKit, plus a little SwiftUI for the menu bar. No third-party dependencies.
+The snowflake in the menu bar sets the snowfall from **Off** to **Blizzard**, clears all the snow, and sends the penguins away if you need to focus.
 
-## Running it
+## Install
 
 You need macOS 27.3 or later and a version of Xcode that supports it.
 
-1. Clone the repository.
-2. Open `Snowery.xcodeproj`.
-3. Press **⌘R**.
+**With Xcode:** clone the repository, open `Snowery.xcodeproj` and press **⌘R**.
 
-Snowery has no main window. Look for the snowflake in the menu bar, which is also where you quit.
+**With Terminal:** this builds Snowery and puts it in your Applications folder.
 
-## How the code is organized
+```bash
+git clone https://github.com/d4nilx/Snowery.git
+cd Snowery
+xcodebuild -scheme Snowery -configuration Release -derivedDataPath build
+cp -R build/Build/Products/Release/Snowery.app /Applications/
+open /Applications/Snowery.app
+```
+
+Snowery has no main window and no Dock icon. Look for the snowflake in the menu bar, which is also where you quit.
+
+## Made to stay out of your way
+
+- **Clicks go through.** Snowery only catches the mouse when it is right over snow.
+- **Light on the battery.** In normal snowfall it uses about 7% of one CPU core on an M4. It draws fewer frames in Low Power Mode.
+- **Private.** It asks for no permissions. It looks at where windows are, not at what is in them.
+
+It snows on your main display. If the Dock is hidden or on the side, the penguins live at the bottom edge of the screen instead.
+
+## How it works
+
+Snowery lays a transparent window over the desktop, asks macOS where the other windows are, and simulates the snow and the penguins around them.
 
 | Folder | What it does |
 |---|---|
 | `App` | Starts the app and connects the parts |
 | `Core` | Decides what the snow and penguins do |
-| `System` | Finds out where the open windows are |
+| `System` | Finds the windows, the Dock and the cursor |
 | `Rendering` | Draws the result |
 
-`Core` never imports AppKit or SpriteKit, so the logic can be tested without a screen. All its coordinates have Y pointing up.
+`Core` knows nothing about AppKit or SpriteKit, so the logic can be tested without a screen. There are no image files in the app either: every penguin is drawn letter by letter in [`PenguinArt.swift`](Snowery/Rendering/PenguinArt.swift), one letter per pixel. Change a letter and you change a hat.
 
-## Why Swift?
+## Built with Claude
 
-I mostly write C#. Snowery is how I'm learning Swift.
+I mostly write C#, and Snowery is how I'm learning Swift. I built it together with [Claude](https://claude.com/claude-code), Anthropic's AI assistant.
+
+- **Me:** the idea, the design decisions, and much of the game logic: how snow settles, how snowballs roll and fly, and how penguins walk, fall and get scared.
+- **Claude:** the macOS integration, the rendering, the pixel art, the rest of the game logic, code reviews and this README.
+
+## What's next
+
+A Christmas tree on the Dock with presents under it, and penguins that throw snowballs back.
