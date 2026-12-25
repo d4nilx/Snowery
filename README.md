@@ -90,3 +90,13 @@ I mostly write C#, and Snowery is how I'm learning Swift. I built it together wi
 ## What's next
 
 A Christmas tree on the Dock with presents under it, and penguins that throw snowballs back.
+
+## License
+
+You can use, change and share Snowery, even in your own projects. Just credit the author where people can see it, not in the fine print:
+
+> Based on [Snowery](https://github.com/d4nilx/Snowery) by Daniil Zhdanov
+
+The same goes for videos and posts that show it.
+
+The exact terms are in [LICENSE](LICENSE).
