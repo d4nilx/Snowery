@@ -6,7 +6,7 @@ import SpriteKit
 /// P and p white wool, H and h hat, S and s scarf, g metal, n wood, G gold, o ice, z sleep.
 enum PenguinArt {
     enum Pose: CaseIterable {
-        case standing, leaningLeft, leaningRight, falling, lying
+        case standing, leaningLeft, leaningRight, sitting, falling, lying
         /// What only this penguin does: shoveling, sleeping, aiming, stealing a gift.
         case special
     }
@@ -24,6 +24,7 @@ enum PenguinArt {
         case .standing: standing
         case .leaningLeft: leaning(standing, by: -1)
         case .leaningRight: leaning(standing, by: 1)
+        case .sitting: sitting(kind, standing: standing)
         case .falling: kind == .kid ? kidFalling : replacing(rowsOf: standing, with: fallingRows)
         case .lying: lying(standing)
         case .special: special(kind, standing: standing)
@@ -51,6 +52,14 @@ enum PenguinArt {
         return rows
     }
 
+    /// Shorter than standing, with the feet stretched out.
+    private static func sitting(_ kind: Penguin.Kind, standing: [String]) -> [String] {
+        if kind == .kid {
+            return standing[..<10] + standing[11..<13] + [".yyy....yyy."]
+        }
+        return standing[..<14] + standing[16..<19] + ["..yyyy....yyyy.."]
+    }
+
     /// On its side, with stars around the head.
     private static func lying(_ rows: [String]) -> [String] {
         let pixels = rows.map(Array.init)
@@ -61,7 +70,7 @@ enum PenguinArt {
     private static func special(_ kind: Penguin.Kind, standing: [String]) -> [String] {
         switch kind {
         case .foreman: combined(standing, shovel, x: 13, y: 9)
-        case .sleeper: combined(standing, sleep, x: 13, y: 0, top: 1)
+        case .sleeper: combined(sitting(kind, standing: standing), sleep, x: 13, y: 0, top: 1)
         case .prankster: combined(replacing(rowsOf: standing, with: fallingRows.filter { !(8...10).contains($0.key) }), snowball, x: 14, y: 1)
         case .skater: standing
         case .kid: combined(standing, gift, x: 10, y: 7)

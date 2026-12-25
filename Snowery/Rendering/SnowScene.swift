@@ -151,7 +151,8 @@ final class SnowScene: SKScene {
 
         for penguin in world.penguins {
             let node = penguinNodes[penguin.id] ?? makePenguinNode(penguin)
-            let texture = texture(for: penguin.kind, pose: pose(of: penguin, at: currentTime))
+            let pose = pose(of: penguin, at: currentTime)
+            let texture = texture(for: penguin.kind, pose: pose)
             if node.texture !== texture {
                 node.texture = texture
                 node.size = CGSize(
@@ -159,16 +160,27 @@ final class SnowScene: SKScene {
                     height: texture.size().height * PenguinArt.pixelSize
                 )
             }
-            node.xScale = penguin.direction
+            // The shovel and the letters over the sleeper stick out on the right, but the body stays in place.
+            let bodyWidth = pose == .special ? penguin.kind.size.width : node.size.width
+            node.anchorPoint = CGPoint(x: bodyWidth / 2 / node.size.width, y: 0)
+            // Letters must not be mirrored.
+            node.xScale = penguin.kind == .sleeper && pose == .special ? 1 : penguin.direction
             // The feet sink into the snow a little.
-            node.position = CGPoint(x: penguin.position.x, y: penguin.position.y - PenguinArt.pixelSize)
+            node.position = CGPoint(
+                x: penguin.position.x,
+                y: penguin.position.y - PenguinArt.pixelSize + bounce(of: penguin, at: currentTime)
+            )
         }
+    }
+
+    /// The foreman bobs up and down with every push of the shovel.
+    private func bounce(of penguin: Penguin, at currentTime: TimeInterval) -> Double {
+        guard case .shoveling = penguin.state else { return 0 }
+        return Int(currentTime * 5).isMultiple(of: 2) ? PenguinArt.pixelSize : 0
     }
 
     private func makePenguinNode(_ penguin: Penguin) -> SKSpriteNode {
         let node = SKSpriteNode()
-        // The position is between the feet.
-        node.anchorPoint = CGPoint(x: 0.5, y: 0)
         node.zPosition = 1
         penguinNodes[penguin.id] = node
         addChild(node)
@@ -179,13 +191,19 @@ final class SnowScene: SKScene {
         switch penguin.state {
         case .falling: return .falling
         case .lying: return .lying
+        case .sitting: return penguin.kind == .sleeper ? .special : .sitting
+        case .shoveling: return .special
+        case .climbing: return step(at: currentTime, perSecond: 6)
         case .walking:
             // On skates you glide.
             guard penguin.kind != .skater else { return .standing }
             // Faster penguins take more steps.
-            let stepsPerSecond = 2 + penguin.kind.speed / 12
-            return Int(currentTime * stepsPerSecond).isMultiple(of: 2) ? .leaningLeft : .leaningRight
+            return step(at: currentTime, perSecond: 2 + penguin.kind.speed / 12)
         }
+    }
+
+    private func step(at currentTime: TimeInterval, perSecond: Double) -> PenguinArt.Pose {
+        Int(currentTime * perSecond).isMultiple(of: 2) ? .leaningLeft : .leaningRight
     }
 
     /// Every texture is drawn once, when it is needed for the first time.

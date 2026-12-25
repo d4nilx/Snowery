@@ -20,8 +20,12 @@ final class World {
     /// The ball that the user is rolling right now.
     private(set) var heldSnowball: Snowball?
     private(set) var penguins: [Penguin] = []
-    /// What every penguin stands on. Falling penguins are not in here.
+    /// What every penguin stands on. Falling and climbing penguins are not in here.
     private var penguinSurfaces: [Penguin.ID: Surface.ID] = [:]
+    /// Where climbing penguins are going.
+    private var climbDestinations: [Penguin.ID: Surface.ID] = [:]
+    /// The windows that the foreman still has to clean in this shift.
+    private var windowsToClean: [Surface.ID] = []
 
     /// Piles that wait to learn if their window is gone or just on another desktop.
     private(set) var hangingPiles: [Surface.ID: HangingPile] = [:]
@@ -41,6 +45,8 @@ final class World {
     private var lastDesktopChange = -TimeInterval.infinity
     private var timeSinceSettle: TimeInterval = 0
     private var timeToNextPenguin: TimeInterval = 3
+    /// The first shift comes early, the next ones after `cleaningInterval`.
+    private var timeToNextCleaning: TimeInterval = 60
     /// The last time something moved that we have to draw.
     private var lastActivity: TimeInterval = 0
 
@@ -69,11 +75,15 @@ final class World {
             guard !wantsPenguins else { return }
             penguins = []
             penguinSurfaces = [:]
+            climbDestinations = [:]
+            windowsToClean = []
         }
     }
 
     /// Penguins don't fit on anything narrower.
     private let minWalkWidth = 60.0
+    /// How often the foreman cleans the windows.
+    private let cleaningInterval: TimeInterval = 5 * 60
 
     /// True when nothing moves, so there is no need to draw new frames.
     var isAtRest: Bool {
@@ -193,6 +203,7 @@ final class World {
         settlePiles(deltaTime: deltaTime)
 
         addPenguinIfNeeded(deltaTime: deltaTime)
+        planCleaning(deltaTime: deltaTime)
         movePenguins(deltaTime: deltaTime)
     }
 
@@ -320,6 +331,11 @@ final class World {
 
     // MARK: - Penguins
 
+    /// Penguins live on the Dock, or at the bottom of the screen if there is no Dock.
+    private var home: Surface? {
+        surfaces.first { $0.id == .dock } ?? surfaces.last
+    }
+
     /// They come out one after another until the whole gang is here.
     private func addPenguinIfNeeded(deltaTime: TimeInterval) {
         guard wantsPenguins, let kind = Penguin.Kind.allCases.first(where: { kind in
@@ -327,51 +343,157 @@ final class World {
         }) else { return }
 
         timeToNextPenguin -= deltaTime
-        guard timeToNextPenguin <= 0 else { return }
+        guard timeToNextPenguin <= 0, let home,
+              let position = place(on: home, near: .random(in: home.frame.minX...home.frame.maxX), for: kind)
+        else { return }
 
-        // Not on the ground: there are more interesting places as long as there are windows.
-        let places = surfaces.filter { $0.id != .ground }.shuffled() + surfaces.filter { $0.id == .ground }
-        for surface in places {
-            let x = Double.random(in: surface.frame.minX...surface.frame.maxX)
-            guard let footing = footing(on: surface, at: x) else { continue }
+        let penguin = Penguin(id: penguins.count, kind: kind, position: position)
+        penguins.append(penguin)
+        penguinSurfaces[penguin.id] = home.id
+        timeToNextPenguin = .random(in: 3...8)
+    }
 
-            let margin = kind.size.width / 2
-            let position = CGPoint(x: min(max(x, footing.minX + margin), footing.maxX - margin), y: footing.y)
-            let penguin = Penguin(id: penguins.count, kind: kind, position: position)
-            penguins.append(penguin)
-            penguinSurfaces[penguin.id] = surface.id
-            timeToNextPenguin = .random(in: 3...8)
-            return
-        }
+    /// Every few minutes the foreman gets a list of windows with snow on them.
+    private func planCleaning(deltaTime: TimeInterval) {
+        guard windowsToClean.isEmpty, penguins.contains(where: { $0.kind == .foreman }) else { return }
+
+        timeToNextCleaning -= deltaTime
+        guard timeToNextCleaning <= 0 else { return }
+
+        windowsToClean = surfaces.filter { surface in
+            guard case .window = surface.id, let pile = piles[surface.id] else { return false }
+            return pile.totalSnow > Double(surface.columnCount) && widestPart(of: surface) != nil
+        }.map(\.id)
+        // Nothing to do yet? Look again soon.
+        timeToNextCleaning = windowsToClean.isEmpty ? 10 : cleaningInterval
     }
 
     private func movePenguins(deltaTime: TimeInterval) {
         for index in penguins.indices {
-            let id = penguins[index].id
+            aimClimb(index)
+
+            let oldState = penguins[index].state
             let oldY = penguins[index].position.y
             penguins[index].update(deltaTime: deltaTime, footing: footing(for: penguins[index]))
 
-            guard penguins[index].state == .falling else { continue }
-            penguinSurfaces[id] = nil
-
-            let x = penguins[index].position.x
-            penguins[index].shift(by: clampToScreen(x) - x)
-
-            let position = penguins[index].position
-            if let hit = landing(at: position, oldY: oldY) {
-                land(index, on: hit.surface, column: hit.column)
-            } else if position.y < 0, let ground = surfaces.last {
-                land(index, on: ground, column: Int(position.x / Surface.columnWidth))
+            switch penguins[index].state {
+            case .falling:
+                moveFalling(index, oldY: oldY)
+            case .climbing(let target):
+                if penguins[index].position == target { finishClimb(index) }
+            case .shoveling:
+                clearSnow(around: index)
+            case .walking, .sitting:
+                if case .shoveling = oldState { windowsToClean.removeFirst() }
+                chooseWhatToDo(index, deltaTime: deltaTime)
+            case .lying:
+                break
             }
         }
     }
 
-    private func land(_ index: Int, on surface: Surface, column: Int) {
-        let heights = piles[surface.id]?.heights ?? []
-        let height = heights.indices.contains(column) ? heights[column] : 0
-        penguins[index].land(at: surface.frame.maxY + height)
-        penguinSurfaces[penguins[index].id] = surface.id
+    private func moveFalling(_ index: Int, oldY: Double) {
+        penguinSurfaces[penguins[index].id] = nil
+        let x = penguins[index].position.x
+        penguins[index].shift(by: clampToScreen(x) - x)
+
+        let position = penguins[index].position
+        if let hit = landing(at: position, oldY: oldY) {
+            land(index, on: hit.surface)
+        } else if position.y < 0, let ground = surfaces.last {
+            land(index, on: ground)
+        }
     }
+
+    private func land(_ index: Int, on surface: Surface) {
+        if let footing = footing(on: surface, at: penguins[index].position.x) {
+            penguins[index].land(at: footing.y)
+            penguinSurfaces[penguins[index].id] = surface.id
+        } else if let home {
+            // There is no room to lie here.
+            startClimb(index, to: home)
+        }
+    }
+
+    /// Work comes first, then the way home, then a rest.
+    private func chooseWhatToDo(_ index: Int, deltaTime: TimeInterval) {
+        let penguin = penguins[index]
+
+        if penguin.kind == .foreman {
+            while let next = windowsToClean.first {
+                if let window = surfaces.first(where: { $0.id == next }), startClimb(index, to: window) { return }
+                // This window is closed or covered now.
+                windowsToClean.removeFirst()
+            }
+        }
+
+        if let home, penguinSurfaces[penguin.id] != home.id {
+            startClimb(index, to: home)
+        } else if penguin.state == .walking, .random(in: 0..<1) < deltaTime / penguin.kind.walkTime {
+            penguins[index].sitDown(for: .random(in: penguin.kind.sitTime))
+        }
+    }
+
+    // MARK: - Climbing and cleaning
+
+    @discardableResult
+    private func startClimb(_ index: Int, to surface: Surface) -> Bool {
+        let penguin = penguins[index]
+        guard let target = place(on: surface, near: penguin.position.x, for: penguin.kind) else { return false }
+        penguins[index].climb(to: target)
+        penguinSurfaces[penguin.id] = nil
+        climbDestinations[penguin.id] = surface.id
+        return true
+    }
+
+    /// The window can move or disappear while the penguin is on its way.
+    private func aimClimb(_ index: Int) {
+        let penguin = penguins[index]
+        guard case .climbing = penguin.state else { return }
+
+        if let surface = surfaces.first(where: { $0.id == climbDestinations[penguin.id] }),
+           let target = place(on: surface, near: penguin.position.x, for: penguin.kind) {
+            penguins[index].climb(to: target)
+        } else {
+            penguins[index].letGo()
+        }
+    }
+
+    private func finishClimb(_ index: Int) {
+        let penguin = penguins[index]
+        let destination = climbDestinations.removeValue(forKey: penguin.id)
+        penguinSurfaces[penguin.id] = destination
+
+        if penguin.kind == .foreman, let destination, destination == windowsToClean.first {
+            penguins[index].startShoveling()
+        } else {
+            penguins[index].standUp()
+        }
+    }
+
+    /// Throws the snow around the foreman off the screen.
+    private func clearSnow(around index: Int) {
+        let penguin = penguins[index]
+        guard let surface = surfaces.first(where: { $0.id == penguinSurfaces[penguin.id] }),
+              let part = part(of: surface, at: penguin.position.x)
+        else { return }
+
+        // A little wider than the penguin, so that nothing is left at the ends.
+        let reach = penguin.kind.size.width / 2 + Surface.columnWidth
+        let first = columnIndex(max(penguin.position.x - reach, part.lowerBound), on: surface)
+        let end = columnIndex(min(penguin.position.x + reach, part.upperBound), on: surface)
+        guard first < end, let amount = piles[surface.id]?.remove(from: first..<end), amount > 0 else { return }
+
+        looseSnow.append(LooseSnow(
+            position: CGPoint(x: penguin.position.x + penguin.direction * reach, y: penguin.position.y + 8),
+            velocity: CGVector(dx: penguin.direction * .random(in: 60...160), dy: .random(in: 120...240)),
+            amount: amount,
+            canLand: false
+        ))
+        surfacesVersion += 1
+    }
+
+    // MARK: - Where penguins can stand
 
     private func footing(for penguin: Penguin) -> Footing? {
         guard let surfaceID = penguinSurfaces[penguin.id] else { return nil }
@@ -381,23 +503,50 @@ final class World {
         return footing(on: surface, at: penguin.position.x)
     }
 
-    /// Nil if this place is covered by another window or too narrow to walk.
     private func footing(on surface: Surface, at x: Double) -> Footing? {
-        guard let column = surface.column(at: x) else { return nil }
-        let visible = surface.visibleColumns
-        // From the last covered column on the left to the first one on the right.
-        let first = visible[..<column].lastIndex(of: false).map { $0 + 1 } ?? 0
-        let end = visible[column...].firstIndex(of: false) ?? visible.count
-        // A window can stick out of the screen.
-        let minX = max(surface.frame.minX + Double(first) * Surface.columnWidth, 0)
-        let maxX = min(surface.frame.minX + Double(end) * Surface.columnWidth, size.width)
-        guard maxX - minX >= minWalkWidth else { return nil }
+        guard let part = part(of: surface, at: x) else { return nil }
 
         // The average of a few columns, so that the penguin doesn't shake on bumpy snow.
         let heights = piles[surface.id]?.heights ?? hangingPiles[surface.id]?.pile.heights ?? []
-        let feet = heights[max(column - 2, 0)..<min(column + 3, heights.count)]
+        let column = columnIndex(x, on: surface)
+        let feet = heights[(column - 2..<column + 3).clamped(to: heights.indices)]
         let height = feet.isEmpty ? 0 : feet.reduce(0, +) / Double(feet.count)
-        return Footing(y: surface.frame.maxY + height, minX: minX, maxX: maxX)
+        return Footing(y: surface.frame.maxY + height, minX: part.lowerBound, maxX: part.upperBound)
+    }
+
+    /// The nearest point where the whole penguin fits.
+    private func place(on surface: Surface, near x: Double, for kind: Penguin.Kind) -> CGPoint? {
+        guard let part = widestPart(of: surface) else { return nil }
+        let margin = kind.size.width / 2
+        let x = min(max(x, part.lowerBound + margin), part.upperBound - margin)
+        return footing(on: surface, at: x).map { CGPoint(x: x, y: $0.y) }
+    }
+
+    private func part(of surface: Surface, at x: Double) -> ClosedRange<Double>? {
+        walkableParts(of: surface).first { $0.contains(x) }
+    }
+
+    private func widestPart(of surface: Surface) -> ClosedRange<Double>? {
+        walkableParts(of: surface).max { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }
+    }
+
+    /// The parts of the edge that are on the screen, not covered and wide enough to walk.
+    private func walkableParts(of surface: Surface) -> [ClosedRange<Double>] {
+        // Penguins are drawn in front of windows, so nobody can cover their home.
+        let columns = surface.id == home?.id
+            ? [0..<surface.columnCount]
+            : surface.visibleColumns.indices.split { !surface.visibleColumns[$0] }.map { $0.startIndex..<$0.endIndex }
+
+        return columns.compactMap { columns in
+            // A window can stick out of the screen.
+            let minX = max(surface.frame.minX + Double(columns.lowerBound) * Surface.columnWidth, 0)
+            let maxX = min(surface.frame.minX + Double(columns.upperBound) * Surface.columnWidth, size.width)
+            return maxX - minX >= minWalkWidth ? minX...maxX : nil
+        }
+    }
+
+    private func columnIndex(_ x: Double, on surface: Surface) -> Int {
+        Int(((x - surface.frame.minX) / Surface.columnWidth).rounded(.down))
     }
 
     private func carryPenguins(on surfaceID: Surface.ID, by dx: Double) {
@@ -409,11 +558,12 @@ final class World {
 
     /// The ball breaks on the first penguin it touches, and its snow buries the poor thing.
     private func hitPenguin(with ball: Snowball) -> Bool {
-        guard let index = penguins.firstIndex(where: { $0.state == .walking && ball.hits($0.frame) })
+        guard let index = penguins.firstIndex(where: { $0.canBeHit && ball.hits($0.frame) })
         else { return false }
 
         penguins[index].getHit(by: ball)
         penguinSurfaces[penguins[index].id] = nil
+        climbDestinations[penguins[index].id] = nil
 
         let chunkCount = 8
         for _ in 0..<chunkCount {

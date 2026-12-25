@@ -31,14 +31,27 @@ struct Penguin: Identifiable {
             case .kid: CGSize(width: 24, height: 28)
             }
         }
+
+        /// How long it walks around before it sits down, on average.
+        var walkTime: TimeInterval {
+            self == .sleeper ? 8 : 20
+        }
+
+        var sitTime: ClosedRange<TimeInterval> {
+            self == .sleeper ? 30...60 : 5...15
+        }
     }
 
     /// A case can carry data. In C# you would need a class for that.
     enum State: Equatable {
         case walking
+        case sitting(timeLeft: TimeInterval)
         case falling
         /// Flat on the ground after a fall.
         case lying(timeLeft: TimeInterval)
+        case climbing(to: CGPoint)
+        /// Walks from end to end and clears the snow. Done when there are no turns left.
+        case shoveling(turnsLeft: Int)
     }
 
     let id: Int
@@ -50,6 +63,10 @@ struct Penguin: Identifiable {
     private(set) var direction = 1.0
     private(set) var state = State.walking
 
+    private static let gravity = 900.0
+    private static let climbSpeed = 120.0
+    private static let shovelSpeed = 60.0
+
     init(id: Int, kind: Kind, position: CGPoint) {
         self.id = id
         self.kind = kind
@@ -58,60 +75,151 @@ struct Penguin: Identifiable {
 
     /// The rectangle around the penguin, for `Snowball.hits`.
     var frame: CGRect {
-        // TODO: 1. position is the middle of the bottom edge, and the size is in kind.size.
-        //   Return CGRect(x:y:width:height:). Which x does the left edge have?
-        //   Example: position (100, 50), size 32 x 40 -> x 84, y 50, width 32, height 40
-        return .null
+        CGRect(
+            x: position.x - kind.size.width / 2,
+            y: position.y,
+            width: kind.size.width,
+            height: kind.size.height
+        )
     }
 
-    /// Called every frame. `footing` is nil when there is nothing under the feet.
+    /// A penguin that is already down is left alone.
+    var canBeHit: Bool {
+        switch state {
+        case .falling, .lying: false
+        case .walking, .sitting, .climbing, .shoveling: true
+        }
+    }
+
+    // MARK: - Every frame
+
+    /// `footing` is nil when there is nothing under the feet.
     mutating func update(deltaTime: TimeInterval, footing: Footing?) {
-        // TODO: 2. Decide what to do. The methods below do the work.
-        //   - If the penguin is falling: call fall. It doesn't matter if there is footing.
-        //   - If there is no footing: switch the state to falling and set velocity to zero.
-        //   - If it is walking: call walk. If it is lying: call lie.
-        //   Hint: switch over state. `case .lying(let timeLeft):` takes the data out of the case.
-        //   Hint: guard let footing else { ... return } is the check for nil.
+        switch (state, footing) {
+        case (.falling, _):
+            fall(deltaTime: deltaTime)
+        case (.climbing(let target), _):
+            climb(to: target, deltaTime: deltaTime)
+        case (_, nil):
+            state = .falling
+            velocity = .zero
+        case (.walking, let footing?):
+            walk(speed: kind.speed, deltaTime: deltaTime, on: footing)
+        case (.sitting(let timeLeft), let footing?):
+            sit(timeLeft: timeLeft, deltaTime: deltaTime, on: footing)
+        case (.lying(let timeLeft), let footing?):
+            lie(timeLeft: timeLeft, deltaTime: deltaTime, on: footing)
+        case (.shoveling(let turnsLeft), let footing?):
+            shovel(turnsLeft: turnsLeft, deltaTime: deltaTime, on: footing)
+        }
     }
 
-    private mutating func walk(deltaTime: TimeInterval, on footing: Footing) {
-        // TODO: 3.1. Move position.x by kind.speed in the current direction.
-        //   direction is 1 or -1, so you can simply multiply.
+    private mutating func walk(speed: Double, deltaTime: TimeInterval, on footing: Footing) {
+        position.x += speed * direction * deltaTime
+        position.y = footing.y
 
-        // TODO: 3.2. Stand on the snow: position.y is footing.y.
+        let halfWidth = kind.size.width / 2
+        let minX = footing.minX + halfWidth
+        let maxX = footing.maxX - halfWidth
 
-        // TODO: 3.3. Turn around at the ends. The whole penguin must stay between minX and maxX,
-        //   so its middle can only be half a width away from them.
-        //   Too far left: put it at the limit and set direction to 1. Too far right: the opposite.
+        guard minX <= maxX else {
+            position.x = (minX + maxX) / 2
+            return
+        }
+
+        if position.x < minX {
+            position.x = minX
+            direction = 1
+        } else if position.x > maxX {
+            position.x = maxX
+            direction = -1
+        }
     }
 
     private mutating func fall(deltaTime: TimeInterval) {
-        // TODO: 4. The same as Snowball.update: gravity 900 changes velocity.dy,
-        //   velocity changes position. The state doesn't change here, see land.
+        velocity.dy -= Self.gravity * deltaTime
+        position.x += velocity.dx * deltaTime
+        position.y += velocity.dy * deltaTime
     }
 
     private mutating func lie(timeLeft: TimeInterval, deltaTime: TimeInterval, on footing: Footing) {
-        // TODO: 5. Stay on the snow (position.y again) and count down.
-        //   If time is left, the state is lying with the new time. If not, it is walking.
-        //   Example: timeLeft 0.5, deltaTime 0.1 -> .lying(timeLeft: 0.4)
+        position.y = footing.y
+        let remaining = timeLeft - deltaTime
+        state = remaining > 0 ? .lying(timeLeft: remaining) : .walking
     }
 
-    /// World calls it when a falling penguin has reached the snow.
-    mutating func land(at y: Double) {
-        // TODO: 6. Put position.y at y, set velocity to zero and lie down for 2 seconds.
+    private mutating func sit(timeLeft: TimeInterval, deltaTime: TimeInterval, on footing: Footing) {
+        position.y = footing.y
+        let remaining = timeLeft - deltaTime
+        state = remaining > 0 ? .sitting(timeLeft: remaining) : .walking
     }
 
-    /// World calls it when a snowball has hit the penguin.
-    mutating func getHit(by ball: Snowball) {
-        // TODO: 7. Knock it into the air: the state is falling, and the velocity is
-        //   dx: 0.3 of the ball's speed, but between -300 and 300,
-        //   dy: 250, so that it hops up first.
-        //   Hint: min(max(value, low), high), as in Snowball.hits.
+    private mutating func climb(to target: CGPoint, deltaTime: TimeInterval) {
+        let dx = target.x - position.x
+        let dy = target.y - position.y
+        let distance = hypot(dx, dy)
+        let step = Self.climbSpeed * deltaTime
+
+        guard distance > step else {
+            position = target
+            return
+        }
+        position.x += dx / distance * step
+        position.y += dy / distance * step
+    }
+
+    private mutating func shovel(turnsLeft: Int, deltaTime: TimeInterval, on footing: Footing) {
+        let oldDirection = direction
+        walk(speed: Self.shovelSpeed, deltaTime: deltaTime, on: footing)
+        guard direction != oldDirection else { return }
+        state = turnsLeft > 1 ? .shoveling(turnsLeft: turnsLeft - 1) : .walking
     }
 
     // MARK: - For World
 
-    /// The window under the feet has moved, or the penguin has reached the edge of the screen.
+    /// A falling penguin has reached the snow.
+    mutating func land(at y: Double) {
+        position.y = y
+        velocity = .zero
+        state = .lying(timeLeft: 2)
+    }
+
+    /// A snowball has hit the penguin.
+    mutating func getHit(by ball: Snowball) {
+        state = .falling
+        velocity = CGVector(
+            dx: min(max(ball.velocity.dx * 0.3, -300), 300),
+            dy: 250
+        )
+    }
+
+    mutating func sitDown(for time: TimeInterval) {
+        state = .sitting(timeLeft: time)
+    }
+
+    /// Called again on the way if the target moves.
+    mutating func climb(to target: CGPoint) {
+        velocity = .zero
+        state = .climbing(to: target)
+    }
+
+    /// The climb is over.
+    mutating func standUp() {
+        state = .walking
+    }
+
+    /// Two turns are enough to visit both ends.
+    mutating func startShoveling() {
+        state = .shoveling(turnsLeft: 2)
+    }
+
+    /// There is no way to climb any further.
+    mutating func letGo() {
+        velocity = .zero
+        state = .falling
+    }
+
+    /// The surface under the feet has moved, or the penguin has reached the edge of the screen.
     mutating func shift(by dx: Double) {
         position.x += dx
     }
