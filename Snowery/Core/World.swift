@@ -39,7 +39,10 @@ final class World {
 
     private var size = CGSize.zero
     private var dockFrame: CGRect?
+    /// Where the held snowball should go.
     private var cursor = CGPoint.zero
+    /// Where the mouse is, even if it doesn't hold anything. Penguins are afraid of it.
+    private var mousePosition: CGPoint?
 
     private var time: TimeInterval = 0
     private var lastDesktopChange = -TimeInterval.infinity
@@ -128,6 +131,11 @@ final class World {
         awayPiles.merge(hangingPiles) { _, new in new }
         hangingPiles = [:]
         surfacesVersion += 1
+    }
+
+    /// Called every frame.
+    func mouseDidMove(to point: CGPoint) {
+        mousePosition = point
     }
 
     // MARK: - Wishes of the user
@@ -385,8 +393,12 @@ final class World {
                 clearSnow(around: index)
             case .walking, .sitting:
                 if case .shoveling = oldState { windowsToClean.removeFirst() }
-                chooseWhatToDo(index, deltaTime: deltaTime)
-            case .lying:
+                if let mousePosition, penguins[index].isScared(of: mousePosition) {
+                    penguins[index].flee(from: mousePosition)
+                } else {
+                    chooseWhatToDo(index, deltaTime: deltaTime)
+                }
+            case .lying, .fleeing:
                 break
             }
         }

@@ -52,6 +52,8 @@ struct Penguin: Identifiable {
         case climbing(to: CGPoint)
         /// Walks from end to end and clears the snow. Done when there are no turns left.
         case shoveling(turnsLeft: Int)
+        /// Runs away from the cursor.
+        case fleeing(timeLeft: TimeInterval)
     }
 
     let id: Int
@@ -87,8 +89,21 @@ struct Penguin: Identifiable {
     var canBeHit: Bool {
         switch state {
         case .falling, .lying: false
-        case .walking, .sitting, .climbing, .shoveling: true
+        case .walking, .sitting, .climbing, .shoveling, .fleeing: true
         }
+    }
+
+    /// True if the cursor is too close. World asks this every frame.
+    func isScared(of cursor: CGPoint) -> Bool {
+        switch state {
+        case .walking, .sitting:
+            break
+        default:
+            return false
+        }
+        let dx = cursor.x - frame.midX
+        let dy = cursor.y - frame.midY
+        return hypot(dx, dy) < 80
     }
 
     // MARK: - Every frame
@@ -111,6 +126,8 @@ struct Penguin: Identifiable {
             lie(timeLeft: timeLeft, deltaTime: deltaTime, on: footing)
         case (.shoveling(let turnsLeft), let footing?):
             shovel(turnsLeft: turnsLeft, deltaTime: deltaTime, on: footing)
+        case (.fleeing(let timeLeft), let footing?):
+            run(timeLeft: timeLeft, deltaTime: deltaTime, on: footing)
         }
     }
 
@@ -175,7 +192,19 @@ struct Penguin: Identifiable {
         state = turnsLeft > 1 ? .shoveling(turnsLeft: turnsLeft - 1) : .walking
     }
 
+    private mutating func run(timeLeft: TimeInterval, deltaTime: TimeInterval, on footing: Footing) {
+        walk(speed: kind.speed * 3, deltaTime: deltaTime, on: footing)
+        let remaining = timeLeft - deltaTime
+        state = remaining > 0 ? .fleeing(timeLeft: remaining) : .walking
+    }
+
     // MARK: - For World
+
+    /// The cursor has scared the penguin.
+    mutating func flee(from cursor: CGPoint) {
+        direction = position.x > cursor.x ? 1 : -1
+        state = .fleeing(timeLeft: 1.5)
+    }
 
     /// A falling penguin has reached the snow.
     mutating func land(at y: Double) {

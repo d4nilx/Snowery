@@ -62,6 +62,7 @@ final class SnowScene: SKScene {
 
     /// Called by SpriteKit every frame, like _Process in Godot.
     override func update(_ currentTime: TimeInterval) {
+        world.mouseDidMove(to: NSEvent.mouseLocation)
         world.update(deltaTime: currentTime - (lastUpdate ?? currentTime))
         lastUpdate = currentTime
         restingFrames = world.isAtRest ? restingFrames + 1 : 0
@@ -194,6 +195,7 @@ final class SnowScene: SKScene {
         case .sitting: return penguin.kind == .sleeper ? .special : .sitting
         case .shoveling: return .special
         case .climbing: return step(at: currentTime, perSecond: 6)
+        case .fleeing: return penguin.kind == .skater ? .standing : step(at: currentTime, perSecond: 14)
         case .walking:
             // On skates you glide.
             guard penguin.kind != .skater else { return .standing }
