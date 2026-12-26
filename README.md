@@ -85,7 +85,7 @@ Snowery lays a transparent window over the desktop, asks macOS where the other w
 | `System` | Finds the windows, the Dock and the cursor |
 | `Rendering` | Draws the result |
 
-`Core` knows nothing about AppKit or SpriteKit, so the logic can be tested without a screen. There are no image files in the app either: every penguin is drawn letter by letter in [`PenguinArt.swift`](Snowery/Rendering/PenguinArt.swift), one letter per pixel. Change a letter and you change a hat.
+`Core` knows nothing about AppKit or SpriteKit, so the logic can be tested without a screen. Apart from the icon, there are no image files in the app either: every penguin is drawn letter by letter in [`PenguinArt.swift`](Snowery/Rendering/PenguinArt.swift), one letter per pixel. Change a letter and you change a hat.
 
 ## Built with Claude
 
