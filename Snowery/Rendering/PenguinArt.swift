@@ -7,7 +7,7 @@ import SpriteKit
 enum PenguinArt {
     enum Pose: CaseIterable {
         case standing, leaningLeft, leaningRight, sitting, falling, lying
-        /// What only this penguin does: shoveling, sleeping, aiming, stealing a gift.
+        /// What only this penguin does: shoveling, sleeping, aiming.
         case special
     }
 
@@ -72,8 +72,7 @@ enum PenguinArt {
         case .foreman: combined(standing, shovel, x: 13, y: 9)
         case .sleeper: combined(sitting(kind, standing: standing), sleep, x: 13, y: 0, top: 1)
         case .prankster: combined(replacing(rowsOf: standing, with: fallingRows.filter { !(8...10).contains($0.key) }), snowball, x: 14, y: 1)
-        case .skater: standing
-        case .kid: combined(standing, gift, x: 10, y: 7)
+        case .skater, .kid: standing
         }
     }
 
@@ -278,15 +277,5 @@ enum PenguinArt {
         "oPPppo",
         "oPpppo",
         ".oooo.",
-    ]
-
-    private static let gift = [
-        "..GG.GG...",
-        "...GGG....",
-        "rrrrGGrrrr",
-        "rrrrGGrrrr",
-        "HHHHGGHHHH",
-        "HHHHGGHHHH",
-        "HHHHGGHHHH",
     ]
 }

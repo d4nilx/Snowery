@@ -17,11 +17,35 @@ struct Snowball {
     private(set) var velocity = CGVector.zero
     /// How much snow is in the ball.
     private(set) var amount = 0.0
+    /// The penguin that threw it, or nil if it was the user.
+    private(set) var thrower: Penguin.ID?
     
     init(position: CGPoint) {
         self.position = position
     }
     
+    /// A ball that a penguin has just thrown.
+    init(position: CGPoint, velocity: CGVector, amount: Double, thrower: Penguin.ID) {
+        self.position = position
+        self.velocity = velocity
+        self.amount = amount
+        self.thrower = thrower
+        state = .flying
+    }
+
+    /// The speed a ball needs at `start` to arrive at `target` after `time` seconds.
+    static func velocity(from start: CGPoint, to target: CGPoint, time: TimeInterval) -> CGVector {
+        guard time > 0 else { return .zero }
+
+        let gravity = 900.0
+        // Gravity pulls the ball down on the way, so aim that much higher.
+        let drop = gravity * time * time / 2
+        let dx = (target.x - start.x) / time
+        let dy = (target.y - start.y + drop) / time
+
+        return CGVector(dx: dx, dy: dy)
+    }
+
     /// More snow makes a bigger ball.
     var radius: Double {
         min(4 + amount.squareRoot(), 24)

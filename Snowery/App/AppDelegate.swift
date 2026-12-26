@@ -4,6 +4,8 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let world = World()
     private let dockReader = DockReader()
+    private var dockFrame: CGRect?
+    private var dockTimer: Timer?
     private var overlay: OverlayWindow?
     private var tracker: WindowTracker?
     private var cursorWatcher: CursorWatcher?
@@ -13,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         world.snowfall = savedSnowfall
         world.wantsPenguins = UserDefaults.standard.object(forKey: Self.penguinsKey) as? Bool ?? true
+        world.wantsTree = UserDefaults.standard.object(forKey: Self.treeKey) as? Bool ?? Self.isTreeSeason
         let overlay = OverlayWindow(screen: screen, scene: SnowScene(world: world))
         overlay.orderFrontRegardless()
         self.overlay = overlay
@@ -25,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.tracker = tracker
 
         updateDock()
+        watchDock()
         observeWorkspace()
         connectMouse(to: overlay)
     }
@@ -40,9 +44,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func observeWorkspace() {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(desktopDidChange), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        // Running apps add icons to the Dock and make it wider.
-        center.addObserver(self, selector: #selector(updateDock), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
-        center.addObserver(self, selector: #selector(updateDock), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
     }
 
     @objc private func desktopDidChange() {
@@ -50,8 +51,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay?.wake()
     }
 
-    @objc private func updateDock() {
-        world.dockDidChange(dockReader.currentFrame())
+    /// The Dock grows with every running app and minimized window, but nobody tells us about it.
+    private func watchDock() {
+        dockTimer = .scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateDock() }
+        }
+        // Lets the system wake up the processor less often.
+        dockTimer?.tolerance = 0.3
+    }
+
+    private func updateDock() {
+        let newFrame = dockReader.currentFrame()
+        guard newFrame != dockFrame else { return }
+        dockFrame = newFrame
+        world.dockDidChange(newFrame)
         overlay?.wake()
     }
 
@@ -76,6 +89,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The menu saves the choices under these keys.
     static let snowfallKey = "snowfall"
     static let penguinsKey = "penguins"
+    static let treeKey = "tree"
+
+    /// Until the user decides, the tree stands from December 1 to January 14.
+    static var isTreeSeason: Bool {
+        let today = Calendar.current.dateComponents([.month, .day], from: .now)
+        return today.month == 12 || (today.month == 1 && today.day ?? 0 <= 14)
+    }
 
     private var savedSnowfall: Snowfall {
         UserDefaults.standard.string(forKey: Self.snowfallKey).flatMap(Snowfall.init) ?? .normal
@@ -88,6 +108,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func setPenguins(_ isOn: Bool) {
         world.wantsPenguins = isOn
+        overlay?.wake()
+    }
+
+    func setTree(_ isOn: Bool) {
+        world.wantsTree = isOn
+        overlay?.wake()
+    }
+
+    func launchFireworks() {
+        world.launchFireworks()
         overlay?.wake()
     }
 

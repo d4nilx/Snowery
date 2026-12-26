@@ -85,7 +85,7 @@ Snowery lays a transparent window over the desktop, asks macOS where the other w
 I mostly write C#, and Snowery is how I'm learning Swift. I built it together with [Claude](https://claude.com/claude-code), Anthropic's AI assistant.
 
 - **Me:** the idea, the design decisions, and much of the game logic: how snow settles, how snowballs roll and fly, and how penguins walk, fall and get scared.
-- **Claude:** the macOS integration, the rendering, the pixel art, the rest of the game logic, code reviews and this README.
+- **Claude:** the macOS integration, the rendering, the pixel art, the rest of the game logic, code reviews. 
 
 ## What's next
 
