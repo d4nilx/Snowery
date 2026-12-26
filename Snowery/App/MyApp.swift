@@ -6,6 +6,7 @@ import SwiftUI
     /// Saved between launches.
     @AppStorage(AppDelegate.snowfallKey) private var snowfall = Snowfall.normal
     @AppStorage(AppDelegate.penguinsKey) private var showsPenguins = true
+    @AppStorage(AppDelegate.treeKey) private var showsTree = AppDelegate.isTreeSeason
 
     var body: some Scene {
         MenuBarExtra("Snowery", systemImage: "snowflake") {
@@ -17,6 +18,13 @@ import SwiftUI
             .pickerStyle(.inline)
 
             Toggle("Penguins", isOn: $showsPenguins)
+            Toggle("Christmas Tree", isOn: $showsTree)
+
+            Divider()
+
+            Button("Launch Fireworks") {
+                appDelegate.launchFireworks()
+            }
 
             Button("Clear Snow") {
                 appDelegate.clearSnow()
@@ -34,6 +42,9 @@ import SwiftUI
         }
         .onChange(of: showsPenguins) { _, newValue in
             appDelegate.setPenguins(newValue)
+        }
+        .onChange(of: showsTree) { _, newValue in
+            appDelegate.setTree(newValue)
         }
     }
 }

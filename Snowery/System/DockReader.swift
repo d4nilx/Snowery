@@ -1,44 +1,54 @@
 import AppKit
 
 /// Finds out where the Dock is. macOS tells its height, but not its width,
-/// so the width is an estimate based on the number of icons.
-struct DockReader {
+/// so we ask which window is under a few points until we find both ends.
+final class DockReader {
+    private var lastFrame: CGRect?
+
     /// Nil if the Dock is hidden or not at the bottom of the screen.
     func currentFrame() -> CGRect? {
-        guard let screen = NSScreen.primary else { return nil }
+        guard let screen = NSScreen.primary?.frame, let visible = NSScreen.primary?.visibleFrame else { return nil }
 
-        let height = screen.visibleFrame.minY - screen.frame.minY
+        let height = visible.minY - screen.minY
         // A hidden Dock still reserves a few points.
-        guard height > 10 else { return nil }
-
-        let width = min(estimatedWidth(dockHeight: height), screen.frame.width)
-        return CGRect(x: screen.frame.midX - width / 2, y: screen.frame.minY, width: width, height: height)
-    }
-
-    private func estimatedWidth(dockHeight: Double) -> Double {
-        // Reading these needs the entitlement in Snowery.entitlements.
-        let settings = UserDefaults(suiteName: "com.apple.dock")
-        let pinnedApps = settings?.array(forKey: "persistent-apps") ?? []
-        let folders = settings?.array(forKey: "persistent-others") ?? []
-        let iconSize = settings?.object(forKey: "tilesize") as? Double ?? dockHeight * 0.6
-
-        let pinnedIDs = Set(pinnedApps.compactMap(bundleID))
-        let otherRunningApps = NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular
-                && $0.bundleIdentifier != "com.apple.finder"
-                && !pinnedIDs.contains($0.bundleIdentifier ?? "")
+        guard height > 10 else {
+            lastFrame = nil
+            return nil
         }
 
-        // Finder and the Trash are always there.
-        let iconCount = pinnedApps.count + folders.count + otherRunningApps.count + 2
-        let iconSpacing = iconSize * 0.14
-        let separator = iconSize * 0.4
-        let padding = iconSize * 0.3
-        return Double(iconCount) * (iconSize + iconSpacing) + separator + padding
+        // Something can cover the Dock for a moment. Then the last answer is still good.
+        guard let dock = dockWindow(at: CGPoint(x: screen.midX, y: screen.minY + height / 2)) else { return lastFrame }
+
+        let y = screen.minY + height / 2
+        let left = edge(from: screen.midX, to: screen.minX, y: y, of: dock)
+        let right = edge(from: screen.midX, to: screen.maxX, y: y, of: dock)
+        lastFrame = CGRect(x: left, y: screen.minY, width: right - left, height: height)
+        return lastFrame
     }
 
-    private func bundleID(of app: Any) -> String? {
-        let tile = (app as? [String: Any])?["tile-data"] as? [String: Any]
-        return tile?["bundle-identifier"] as? String
+    /// The number of the Dock's window if it is at this point.
+    private func dockWindow(at point: CGPoint) -> Int? {
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        guard number > 0,
+              let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(number)) as? [[String: Any]],
+              let processID = list.first?[kCGWindowOwnerPID as String] as? pid_t,
+              NSRunningApplication(processIdentifier: processID)?.bundleIdentifier == "com.apple.dock"
+        else { return nil }
+        return number
+    }
+
+    /// Binary search: `inside` is always on the Dock, `outside` is not.
+    private func edge(from inside: Double, to outside: Double, y: Double, of dock: Int) -> Double {
+        var inside = inside
+        var outside = outside
+        while abs(outside - inside) > 0.5 {
+            let middle = (inside + outside) / 2
+            if NSWindow.windowNumber(at: CGPoint(x: middle, y: y), belowWindowWithWindowNumber: 0) == dock {
+                inside = middle
+            } else {
+                outside = middle
+            }
+        }
+        return inside.rounded()
     }
 }

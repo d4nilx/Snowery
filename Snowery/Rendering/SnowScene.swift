@@ -9,6 +9,13 @@ final class SnowScene: SKScene {
     private var ballNodes: [SKSpriteNode] = []
     private var penguinNodes: [Penguin.ID: SKSpriteNode] = [:]
     private var penguinTextures: [Penguin.Kind: [PenguinArt.Pose: SKTexture]] = [:]
+    private let treeNode = SKNode()
+    private let treeSprite = SKSpriteNode()
+    private var giftNodes: [SKSpriteNode] = []
+    private lazy var treeTextures = ChristmasArt.treeTextures()
+    private var chickNodes: [SKSpriteNode] = []
+    private var chickTextures: [Int: [Chick.State: SKTexture]] = [:]
+    private var sparkNodes: [SKSpriteNode] = []
     private lazy var snowTexture = makeSnowTexture()
     private lazy var ballTexture = PixelArt.texture(PixelArt.snowball, palette: [
         "o": outlineColor,
@@ -50,6 +57,7 @@ final class SnowScene: SKScene {
         pilesNode.lineWidth = 1
         pilesNode.isAntialiased = false
         addChild(pilesNode)
+        addTree()
 
         world.resize(to: size)
     }
@@ -69,8 +77,11 @@ final class SnowScene: SKScene {
 
         drawSnowflakes()
         drawLooseSnow()
+        drawTree(currentTime)
+        drawChicks()
         drawPenguins(currentTime)
         drawSnowballs()
+        drawFireworks()
         drawPilesIfNeeded(currentTime)
 
         // A few extra frames make sure that the last change is on the screen.
@@ -120,6 +131,118 @@ final class SnowScene: SKScene {
             node.size = CGSize(width: side, height: side)
             node.position = chunk.position
         }
+    }
+
+    // MARK: - Christmas
+
+    private func addTree() {
+        // Behind the penguins.
+        treeNode.zPosition = 0.5
+        treeNode.isHidden = true
+        treeSprite.anchorPoint = CGPoint(x: 0.5, y: 0)
+        treeNode.addChild(treeSprite)
+
+        for texture in ChristmasArt.gifts() {
+            let node = SKSpriteNode(texture: texture, size: scaled(texture))
+            node.anchorPoint = CGPoint(x: 0.5, y: 0)
+            giftNodes.append(node)
+            treeNode.addChild(node)
+        }
+        addChild(treeNode)
+    }
+
+    private func drawTree(_ currentTime: TimeInterval) {
+        guard let position = world.treePosition else {
+            treeNode.isHidden = true
+            return
+        }
+        treeNode.isHidden = false
+        treeNode.position = position
+        treeSprite.texture = treeTextures[Int(currentTime * 1.5) % treeTextures.count]
+        treeSprite.size = scaled(treeTextures[0])
+
+        let stolen = world.stolenGift
+        for (index, node) in giftNodes.enumerated() {
+            if let stolen, stolen.index == index {
+                node.position = CGPoint(x: stolen.position.x - position.x, y: stolen.position.y - position.y)
+                // In front of the penguins, see zPosition of the tree.
+                node.zPosition = 0.6
+            } else {
+                node.position = CGPoint(x: GiftTheft.giftOffsets[index], y: 0)
+                node.zPosition = 0.1
+            }
+        }
+    }
+
+    private func drawChicks() {
+        while chickNodes.count < world.chicks.count {
+            let node = SKSpriteNode()
+            node.anchorPoint = CGPoint(x: 0.5, y: 0)
+            // In front of the presents, but behind the big penguins.
+            node.zPosition = 0.8
+            chickNodes.append(node)
+            addChild(node)
+        }
+        for (index, node) in chickNodes.enumerated() {
+            node.isHidden = index >= world.chicks.count
+            guard !node.isHidden else { continue }
+
+            let chick = world.chicks[index]
+            let texture = chickTexture(index, state: chick.state)
+            node.texture = texture
+            node.size = scaled(texture)
+            node.xScale = chick.direction
+            node.position = CGPoint(x: chick.position.x, y: chick.position.y - pixelSize)
+        }
+    }
+
+    private func chickTexture(_ index: Int, state: Chick.State) -> SKTexture {
+        if let texture = chickTextures[index]?[state] { return texture }
+        let scarves = ChristmasArt.chickScarves
+        let texture = ChristmasArt.chickTexture(state, scarf: scarves[index % scarves.count])
+        chickTextures[index, default: [:]][state] = texture
+        return texture
+    }
+
+    private func drawFireworks() {
+        var used = 0
+        for firework in world.fireworks where !firework.isWaiting {
+            let colors = ChristmasArt.fireworkColors
+            let color = colors[firework.colorIndex % colors.count]
+            if let rocket = firework.rocket {
+                showSpark(used, at: rocket, side: 4, color: .white, opacity: 1)
+                showSpark(used + 1, at: CGPoint(x: rocket.x, y: rocket.y - 8), side: 4, color: color, opacity: 0.8)
+                showSpark(used + 2, at: CGPoint(x: rocket.x, y: rocket.y - 16), side: 2, color: color, opacity: 0.5)
+                used += 3
+            }
+            for spark in firework.sparks {
+                // White hot at first, then colored.
+                showSpark(used, at: spark.position, side: 4, color: spark.age < 0.2 ? .white : color, opacity: spark.opacity)
+                used += 1
+            }
+        }
+        for node in sparkNodes.dropFirst(used) {
+            node.isHidden = true
+        }
+    }
+
+    private func showSpark(_ index: Int, at position: CGPoint, side: Double, color: NSColor, opacity: Double) {
+        if index == sparkNodes.count {
+            let node = SKSpriteNode()
+            node.zPosition = 3
+            sparkNodes.append(node)
+            addChild(node)
+        }
+        let node = sparkNodes[index]
+        node.isHidden = false
+        node.color = color
+        node.alpha = opacity
+        node.size = CGSize(width: side, height: side)
+        node.position = position
+    }
+
+    private func scaled(_ texture: SKTexture) -> CGSize {
+        CGSize(width: texture.size().width * pixelSize, height: texture.size().height * pixelSize)
     }
 
     private func drawSnowballs() {
@@ -193,8 +316,9 @@ final class SnowScene: SKScene {
         case .falling: return .falling
         case .lying: return .lying
         case .sitting: return penguin.kind == .sleeper ? .special : .sitting
-        case .shoveling: return .special
+        case .shoveling, .aiming: return .special
         case .climbing: return step(at: currentTime, perSecond: 6)
+        case .going(_, let speed): return step(at: currentTime, perSecond: 2 + speed / 12)
         case .fleeing: return penguin.kind == .skater ? .standing : step(at: currentTime, perSecond: 14)
         case .walking:
             // On skates you glide.

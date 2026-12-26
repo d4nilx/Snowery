@@ -10,6 +10,19 @@ final class World {
         var age: TimeInterval = 0
     }
 
+    private struct ClimbDestination {
+        let surfaceID: Surface.ID
+        /// Nil means the nearest place.
+        let x: Double?
+    }
+
+    /// Where the Christmas tree stands and where chicks may hop.
+    private struct TreeSpot {
+        let position: CGPoint
+        let surface: Surface
+        let playground: ClosedRange<Double>
+    }
+
     private(set) var windows: [WindowInfo] = []
     /// Everything snow can lie on, from front to back.
     private(set) var surfaces: [Surface] = []
@@ -20,10 +33,14 @@ final class World {
     /// The ball that the user is rolling right now.
     private(set) var heldSnowball: Snowball?
     private(set) var penguins: [Penguin] = []
+    /// They live under the Christmas tree.
+    private(set) var chicks: [Chick] = []
+    private(set) var fireworks: [Firework] = []
+    private var theft: GiftTheft?
     /// What every penguin stands on. Falling and climbing penguins are not in here.
     private var penguinSurfaces: [Penguin.ID: Surface.ID] = [:]
     /// Where climbing penguins are going.
-    private var climbDestinations: [Penguin.ID: Surface.ID] = [:]
+    private var climbDestinations: [Penguin.ID: ClimbDestination] = [:]
     /// The windows that the foreman still has to clean in this shift.
     private var windowsToClean: [Surface.ID] = []
 
@@ -50,6 +67,9 @@ final class World {
     private var timeToNextPenguin: TimeInterval = 3
     /// The first shift comes early, the next ones after `cleaningInterval`.
     private var timeToNextCleaning: TimeInterval = 60
+    private var timeToNextPrank: TimeInterval = 20
+    private var pranksterTarget: Penguin.ID?
+    private var timeToNextTheft: TimeInterval = 90
     /// The last time something moved that we have to draw.
     private var lastActivity: TimeInterval = 0
 
@@ -80,6 +100,15 @@ final class World {
             penguinSurfaces = [:]
             climbDestinations = [:]
             windowsToClean = []
+            theft = nil
+        }
+    }
+
+    var wantsTree = true {
+        didSet {
+            guard !wantsTree else { return }
+            chicks = []
+            theft = nil
         }
     }
 
@@ -87,6 +116,15 @@ final class World {
     private let minWalkWidth = 60.0
     /// How often the foreman cleans the windows.
     private let cleaningInterval: TimeInterval = 5 * 60
+
+    private let chickCount = 3
+    /// The tree with its presents needs this much room beside the Dock.
+    private let minTreeRoom = 150.0
+    /// From the trunk to the edge of the screen.
+    private let treeMargin = 70.0
+    /// The time between two salvos of fireworks.
+    private let fireworksInterval: ClosedRange<TimeInterval> = 10 * 60...15 * 60
+    private lazy var timeToNextFireworks = TimeInterval.random(in: fireworksInterval)
 
     /// True when nothing moves, so there is no need to draw new frames.
     var isAtRest: Bool {
@@ -96,6 +134,7 @@ final class World {
     private var isMoving: Bool {
         !snowflakes.isEmpty || !looseSnow.isEmpty || !hangingPiles.isEmpty
             || !snowballs.isEmpty || heldSnowball != nil || wantsPenguins
+            || treePosition != nil || !fireworks.isEmpty
     }
 
     // MARK: - News from the system
@@ -212,7 +251,12 @@ final class World {
 
         addPenguinIfNeeded(deltaTime: deltaTime)
         planCleaning(deltaTime: deltaTime)
+        planTheft(deltaTime: deltaTime)
+        timeToNextPrank -= deltaTime
         movePenguins(deltaTime: deltaTime)
+
+        moveChicks(deltaTime: deltaTime)
+        moveFireworks(deltaTime: deltaTime)
     }
 
     private func dropHangingPiles(deltaTime: TimeInterval) {
@@ -393,12 +437,13 @@ final class World {
                 clearSnow(around: index)
             case .walking, .sitting:
                 if case .shoveling = oldState { windowsToClean.removeFirst() }
+                if case .aiming = oldState { throwSnowball(by: index) }
                 if let mousePosition, penguins[index].isScared(of: mousePosition) {
                     penguins[index].flee(from: mousePosition)
                 } else {
                     chooseWhatToDo(index, deltaTime: deltaTime)
                 }
-            case .lying, .fleeing:
+            case .lying, .fleeing, .aiming, .going:
                 break
             }
         }
@@ -439,22 +484,135 @@ final class World {
             }
         }
 
-        if let home, penguinSurfaces[penguin.id] != home.id {
+        if penguin.kind == .kid, theft != nil {
+            continueTheft(index)
+        } else if let home, penguinSurfaces[penguin.id] != home.id {
             startClimb(index, to: home)
+        } else if penguin.kind == .prankster, timeToNextPrank <= 0, let target = findTarget(for: penguin) {
+            timeToNextPrank = .random(in: 20...45)
+            pranksterTarget = target.id
+            penguins[index].aim(at: target.position.x)
         } else if penguin.state == .walking, .random(in: 0..<1) < deltaTime / penguin.kind.walkTime {
             penguins[index].sitDown(for: .random(in: penguin.kind.sitTime))
+        }
+    }
+
+    // MARK: - Mischief
+
+    /// Somebody at home who is not too close and not too far.
+    private func findTarget(for prankster: Penguin) -> Penguin? {
+        penguins.filter { penguin in
+            let distance = abs(penguin.position.x - prankster.position.x)
+            return penguin.id != prankster.id && penguin.canBeHit
+                && penguinSurfaces[penguin.id] == home?.id && (70...400).contains(distance)
+        }.randomElement()
+    }
+
+    private func throwSnowball(by index: Int) {
+        guard let target = penguins.first(where: { $0.id == pranksterTarget }), target.canBeHit else { return }
+        let start = penguins[index].hand
+        let end = CGPoint(x: target.frame.midX, y: target.frame.midY)
+        let time = 0.4 + abs(end.x - start.x) / 800
+
+        snowballs.append(Snowball(
+            position: start,
+            velocity: Snowball.velocity(from: start, to: end, time: time),
+            amount: 20,
+            thrower: penguins[index].id
+        ))
+    }
+
+    private func planTheft(deltaTime: TimeInterval) {
+        guard treePosition != nil else {
+            theft = nil
+            return
+        }
+        guard theft == nil, penguins.contains(where: { $0.kind == .kid }) else { return }
+
+        timeToNextTheft -= deltaTime
+        guard timeToNextTheft <= 0 else { return }
+        timeToNextTheft = .random(in: 3 * 60...6 * 60)
+        theft = GiftTheft(gift: .random(in: GiftTheft.giftOffsets.indices))
+    }
+
+    /// Called when the Kid has nothing to do: it has arrived, has rested or was interrupted.
+    private func continueTheft(_ index: Int) {
+        guard let current = theft, let tree = treeSpot, let home, let homePart = widestPart(of: home) else { return }
+        let giftX = tree.position.x + GiftTheft.giftOffsets[current.gift]
+
+        switch current.stage {
+        case .sneaking:
+            if travel(index, to: giftX, on: tree.surface, speed: 35) {
+                theft?.stage = .escaping
+                continueTheft(index)
+            }
+        case .escaping:
+            // As far from the tree as possible.
+            let hideout = homePart.lowerBound + penguins[index].kind.size.width / 2
+            if travel(index, to: hideout, on: home, speed: 150) {
+                theft?.stage = .enjoying
+                penguins[index].sitDown(for: .random(in: 6...10))
+            }
+        case .enjoying:
+            guard penguins[index].state == .walking else { return }
+            theft?.stage = .returning
+            continueTheft(index)
+        case .returning:
+            if travel(index, to: giftX, on: tree.surface, speed: 45) {
+                theft = nil
+            }
+        }
+    }
+
+    /// Takes the next step on the way to a place, also on another surface. True if already there.
+    private func travel(_ index: Int, to x: Double, on surface: Surface, speed: Double) -> Bool {
+        let penguin = penguins[index]
+
+        if penguinSurfaces[penguin.id] == surface.id {
+            if abs(penguin.position.x - x) < 1 { return true }
+            // The Dock can split the ground in two.
+            if part(of: surface, at: penguin.position.x)?.contains(x) == true {
+                penguins[index].startGoing(to: x, speed: speed)
+            } else {
+                startClimb(index, to: surface, x: x)
+            }
+            return false
+        }
+
+        // First to the end of this surface, then over the edge.
+        let here = surfaces.first { $0.id == penguinSurfaces[penguin.id] }.flatMap { part(of: $0, at: penguin.position.x) }
+        let margin = penguin.kind.size.width / 2
+        let exit = here.map { min(max(x, $0.lowerBound + margin), $0.upperBound - margin) } ?? penguin.position.x
+        if abs(penguin.position.x - exit) < 1 {
+            startClimb(index, to: surface, x: penguin.position.x)
+        } else {
+            penguins[index].startGoing(to: exit, speed: speed)
+        }
+        return false
+    }
+
+    /// The present that is not under the tree now, and where its bottom is.
+    var stolenGift: (index: Int, position: CGPoint)? {
+        guard let theft, theft.hasGift, let kid = penguins.first(where: { $0.kind == .kid }) else { return nil }
+        switch kid.state {
+        case .lying:
+            // Dropped next to the Kid.
+            return (theft.gift, CGPoint(x: kid.position.x + 30, y: kid.position.y))
+        default:
+            // Over the head. The pompom goes behind the present.
+            return (theft.gift, CGPoint(x: kid.position.x, y: kid.position.y + kid.kind.size.height - 6))
         }
     }
 
     // MARK: - Climbing and cleaning
 
     @discardableResult
-    private func startClimb(_ index: Int, to surface: Surface) -> Bool {
+    private func startClimb(_ index: Int, to surface: Surface, x: Double? = nil) -> Bool {
         let penguin = penguins[index]
-        guard let target = place(on: surface, near: penguin.position.x, for: penguin.kind) else { return false }
+        guard let target = place(on: surface, near: x ?? penguin.position.x, for: penguin.kind) else { return false }
         penguins[index].climb(to: target)
         penguinSurfaces[penguin.id] = nil
-        climbDestinations[penguin.id] = surface.id
+        climbDestinations[penguin.id] = ClimbDestination(surfaceID: surface.id, x: x)
         return true
     }
 
@@ -463,8 +621,9 @@ final class World {
         let penguin = penguins[index]
         guard case .climbing = penguin.state else { return }
 
-        if let surface = surfaces.first(where: { $0.id == climbDestinations[penguin.id] }),
-           let target = place(on: surface, near: penguin.position.x, for: penguin.kind) {
+        if let destination = climbDestinations[penguin.id],
+           let surface = surfaces.first(where: { $0.id == destination.surfaceID }),
+           let target = place(on: surface, near: destination.x ?? penguin.position.x, for: penguin.kind) {
             penguins[index].climb(to: target)
         } else {
             penguins[index].letGo()
@@ -473,7 +632,7 @@ final class World {
 
     private func finishClimb(_ index: Int) {
         let penguin = penguins[index]
-        let destination = climbDestinations.removeValue(forKey: penguin.id)
+        let destination = climbDestinations.removeValue(forKey: penguin.id)?.surfaceID
         penguinSurfaces[penguin.id] = destination
 
         if penguin.kind == .foreman, let destination, destination == windowsToClean.first {
@@ -528,7 +687,9 @@ final class World {
 
     /// The nearest point where the whole penguin fits.
     private func place(on surface: Surface, near x: Double, for kind: Penguin.Kind) -> CGPoint? {
-        guard let part = widestPart(of: surface) else { return nil }
+        // On a window penguins take the best part, on the ground the nearest one.
+        let part = surface.id == .ground ? nearestPart(of: surface, to: x) : widestPart(of: surface)
+        guard let part else { return nil }
         let margin = kind.size.width / 2
         let x = min(max(x, part.lowerBound + margin), part.upperBound - margin)
         return footing(on: surface, at: x).map { CGPoint(x: x, y: $0.y) }
@@ -538,18 +699,29 @@ final class World {
         walkableParts(of: surface).first { $0.contains(x) }
     }
 
+    private func nearestPart(of surface: Surface, to x: Double) -> ClosedRange<Double>? {
+        func distance(_ part: ClosedRange<Double>) -> Double {
+            max(part.lowerBound - x, x - part.upperBound, 0)
+        }
+        return walkableParts(of: surface).min { distance($0) < distance($1) }
+    }
+
     private func widestPart(of surface: Surface) -> ClosedRange<Double>? {
         walkableParts(of: surface).max { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }
     }
 
     /// The parts of the edge that are on the screen, not covered and wide enough to walk.
     private func walkableParts(of surface: Surface) -> [ClosedRange<Double>] {
-        // Penguins are drawn in front of windows, so nobody can cover their home.
-        let columns = surface.id == home?.id
-            ? [0..<surface.columnCount]
-            : surface.visibleColumns.indices.split { !surface.visibleColumns[$0] }.map { $0.startIndex..<$0.endIndex }
+        var isOpen = surface.visibleColumns
+        if surface.id == .ground {
+            // Penguins are drawn in front of windows, so only the Dock is in the way.
+            for column in isOpen.indices {
+                let x = surface.frame.minX + (Double(column) + 0.5) * Surface.columnWidth
+                isOpen[column] = dockFrame.map { x < $0.minX || x > $0.maxX } ?? true
+            }
+        }
 
-        return columns.compactMap { columns in
+        return isOpen.indices.split { !isOpen[$0] }.compactMap { columns in
             // A window can stick out of the screen.
             let minX = max(surface.frame.minX + Double(columns.lowerBound) * Surface.columnWidth, 0)
             let maxX = min(surface.frame.minX + Double(columns.upperBound) * Surface.columnWidth, size.width)
@@ -570,10 +742,14 @@ final class World {
 
     /// The ball breaks on the first penguin it touches, and its snow buries the poor thing.
     private func hitPenguin(with ball: Snowball) -> Bool {
-        guard let index = penguins.firstIndex(where: { $0.canBeHit && ball.hits($0.frame) })
+        guard let index = penguins.firstIndex(where: { $0.id != ball.thrower && $0.canBeHit && ball.hits($0.frame) })
         else { return false }
 
         penguins[index].getHit(by: ball)
+        if penguins[index].kind == .kid, theft?.hasGift == true {
+            // Caught! The present goes back.
+            theft?.stage = .returning
+        }
         penguinSurfaces[penguins[index].id] = nil
         climbDestinations[penguins[index].id] = nil
 
@@ -589,6 +765,79 @@ final class World {
             ))
         }
         return true
+    }
+
+    // MARK: - Christmas
+
+    /// The bottom of the trunk, or nil if there is no tree or no room for it.
+    var treePosition: CGPoint? { treeSpot?.position }
+
+    /// In the right corner of the screen, or at the end of the Dock if it takes the whole width.
+    private var treeSpot: TreeSpot? {
+        guard wantsTree, let ground = surfaces.last else { return nil }
+        let dockEnd = dockFrame?.maxX ?? 0
+
+        if size.width - dockEnd >= minTreeRoom {
+            return treeSpot(on: ground, from: dockEnd, to: size.width)
+        }
+        guard let home, home.id == .dock, home.frame.width >= minTreeRoom else { return nil }
+        return treeSpot(on: home, from: home.frame.minX, to: home.frame.maxX)
+    }
+
+    private func treeSpot(on surface: Surface, from left: Double, to right: Double) -> TreeSpot {
+        let x = right - treeMargin
+        let margin = Chick.width / 2
+        return TreeSpot(
+            position: CGPoint(x: x, y: surface.frame.maxY),
+            surface: surface,
+            playground: max(left, x - 200) + margin...right - margin
+        )
+    }
+
+    private func moveChicks(deltaTime: TimeInterval) {
+        guard let tree = treeSpot else {
+            chicks = []
+            return
+        }
+        while chicks.count < chickCount {
+            chicks.append(Chick(position: CGPoint(x: .random(in: tree.playground), y: tree.position.y)))
+        }
+        for index in chicks.indices {
+            chicks[index].update(deltaTime: deltaTime, playground: tree.playground) { x in
+                footing(on: tree.surface, at: x)?.y ?? tree.position.y
+            }
+        }
+    }
+
+    private func moveFireworks(deltaTime: TimeInterval) {
+        if treePosition != nil {
+            timeToNextFireworks -= deltaTime
+            if timeToNextFireworks <= 0 { launchFireworks() }
+        }
+        for index in fireworks.indices {
+            fireworks[index].update(deltaTime: deltaTime)
+        }
+        fireworks.removeAll { $0.isGone }
+    }
+
+    /// One salvo. Starts by itself from time to time, or from the menu.
+    func launchFireworks() {
+        timeToNextFireworks = .random(in: fireworksInterval)
+        // Impatient clicking must not fill the screen with rockets.
+        guard fireworks.count < 20 else { return }
+
+        let center = treePosition ?? CGPoint(x: size.width / 2, y: 0)
+        let highest = size.height - 120
+        for number in 0..<7 {
+            // Far enough from the edge to see the whole explosion.
+            let x = min(max(center.x + .random(in: -250...250), 100), size.width - 100)
+            fireworks.append(Firework(
+                start: CGPoint(x: x, y: center.y),
+                burstHeight: min(center.y + .random(in: 200...450), highest),
+                delay: Double(number) * .random(in: 0.4...0.7),
+                colorIndex: number
+            ))
+        }
     }
 
     // MARK: - Surfaces

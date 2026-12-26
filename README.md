@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/demo.gif" width="720" alt="A penguin shovels snow off a window while the others run from the cursor on the Dock. The window closes and the penguin falls.">
+  <img src="docs/images/demo.gif" width="720" alt="A penguin shovels snow off a window while the others run from the cursor on the Dock. The window closes, the penguin falls, and fireworks go off over a Christmas tree.">
 </p>
 <p align="center"><sub>Drawn by the game's own code on a sample desktop.</sub></p>
 
@@ -28,7 +28,7 @@
 | <img src="docs/images/foreman.png" width="110" alt="Penguin in a red hat with a shovel"> | <img src="docs/images/sleeper.png" width="110" alt="Sleeping penguin in a blue hat"> | <img src="docs/images/prankster.png" width="110" alt="Winking penguin in a green hat"> | <img src="docs/images/skater.png" width="110" alt="Penguin with purple earmuffs on skates"> | <img src="docs/images/kid.png" width="110" alt="Small penguin in a big yellow hat"> |
 |:---:|:---:|:---:|:---:|:---:|
 | **The Foreman** | **The Sleeper** | **The Prankster** | **The Skater** | **The Kid** |
-| Climbs up every few minutes to shovel your windows | Walks a little, naps a lot | Always winking, always up to something | The fastest one on the Dock | Small penguin, big hat |
+| Climbs up every few minutes to shovel your windows | Walks a little, naps a lot | Throws snowballs at everyone else | The fastest one on the Dock | Steals presents, then feels bad and returns them |
 
 ## Things to try
 
@@ -38,8 +38,15 @@
 - 🎯 **Hit a penguin.** It gets back up. Eventually.
 - 🖱️ **Chase the gang** along the Dock with your cursor.
 - 🐧 **Close the window** the Foreman is cleaning.
+- 🎁 **Catch the thief.** Hit the Kid with a snowball while it runs off with a present.
 
 The snowflake in the menu bar sets the snowfall from **Off** to **Blizzard**, clears all the snow, and sends the penguins away if you need to focus.
+
+## Happy holidays 🎄
+
+From December 1 to January 14, a Christmas tree stands in the corner of your screen. Three chicks hop around it, and every 10 to 15 minutes fireworks go off above.
+
+Can't wait? **Launch Fireworks** in the menu bar works all year. You can turn the tree on or off there too.
 
 ## Install
 
@@ -84,12 +91,16 @@ Snowery lays a transparent window over the desktop, asks macOS where the other w
 
 I mostly write C#, and Snowery is how I'm learning Swift. I built it together with [Claude](https://claude.com/claude-code), Anthropic's AI assistant.
 
-- **Me:** the idea, the design decisions, and much of the game logic: how snow settles, how snowballs roll and fly, and how penguins walk, fall and get scared.
-- **Claude:** the macOS integration, the rendering, the pixel art, the rest of the game logic, code reviews and this README.
+- **Me:** the idea, the design decisions, and much of the game logic: how snow settles, how snowballs roll, fly and find their target, how penguins walk, fall and get scared, and how fireworks burst.
+- **Claude:** the macOS integration, the rendering, the pixel art, the rest of the game logic, and code reviews.
 
-## What's next
+## Personal conclusions
 
-A Christmas tree on the Dock with presents under it, and penguins that throw snowballs back.
+After writing most of my projects in C#, I decided to try something new. I can't say that I know Swift now, because I have only learned the very basics. But writing in a new language is always an interesting experience, and it's always worth trying.
+
+I really liked writing in Swift, and you will probably see more Swift projects from me. Huge thanks to Claude Code: this was my first time writing Swift, and it helped me a lot with the logic and with explaining how macOS is built and how it works.
+
+Thank you for your interest in this repo!
 
 ## License
 

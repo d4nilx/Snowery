@@ -54,6 +54,10 @@ struct Penguin: Identifiable {
         case shoveling(turnsLeft: Int)
         /// Runs away from the cursor.
         case fleeing(timeLeft: TimeInterval)
+        /// About to throw a snowball.
+        case aiming(timeLeft: TimeInterval)
+        /// On the way to a place on the same surface.
+        case going(to: Double, speed: Double)
     }
 
     let id: Int
@@ -89,7 +93,7 @@ struct Penguin: Identifiable {
     var canBeHit: Bool {
         switch state {
         case .falling, .lying: false
-        case .walking, .sitting, .climbing, .shoveling, .fleeing: true
+        case .walking, .sitting, .climbing, .shoveling, .fleeing, .aiming, .going: true
         }
     }
 
@@ -128,6 +132,12 @@ struct Penguin: Identifiable {
             shovel(turnsLeft: turnsLeft, deltaTime: deltaTime, on: footing)
         case (.fleeing(let timeLeft), let footing?):
             run(timeLeft: timeLeft, deltaTime: deltaTime, on: footing)
+        case (.aiming(let timeLeft), let footing?):
+            position.y = footing.y
+            let remaining = timeLeft - deltaTime
+            state = remaining > 0 ? .aiming(timeLeft: remaining) : .walking
+        case (.going(let x, let speed), let footing?):
+            go(to: x, speed: speed, deltaTime: deltaTime, on: footing)
         }
     }
 
@@ -198,7 +208,33 @@ struct Penguin: Identifiable {
         state = remaining > 0 ? .fleeing(timeLeft: remaining) : .walking
     }
 
+    private mutating func go(to x: Double, speed: Double, deltaTime: TimeInterval, on footing: Footing) {
+        position.y = footing.y
+        let step = speed * deltaTime
+        if abs(x - position.x) <= step {
+            position.x = x
+            state = .walking
+        } else {
+            direction = x > position.x ? 1 : -1
+            position.x += direction * step
+        }
+    }
+
     // MARK: - For World
+
+    /// Where the snowball is while the penguin aims.
+    var hand: CGPoint {
+        CGPoint(x: position.x + direction * 18, y: position.y + kind.size.height - 6)
+    }
+
+    mutating func aim(at x: Double) {
+        direction = x > position.x ? 1 : -1
+        state = .aiming(timeLeft: 0.8)
+    }
+
+    mutating func startGoing(to x: Double, speed: Double) {
+        state = .going(to: x, speed: speed)
+    }
 
     /// The cursor has scared the penguin.
     mutating func flee(from cursor: CGPoint) {
