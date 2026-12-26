@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> · <a href="#meet-the-gang">Meet the gang</a> · <a href="#things-to-try">Things to try</a> · <a href="#how-it-works">How it works</a>
+  <a href="https://github.com/d4nilx/Snowery/releases/latest"><b>Download</b></a> · <a href="#install">Install</a> · <a href="#meet-the-gang">Meet the gang</a> · <a href="#things-to-try">Things to try</a> · <a href="#how-it-works">How it works</a>
 </p>
 
 <p align="center">
@@ -50,7 +50,17 @@ Can't wait? **Launch Fireworks** in the menu bar works all year. You can turn th
 
 ## Install
 
-You need macOS 27.3 or later and a version of Xcode that supports it.
+You need macOS 27.3 or later and a Mac with Apple Silicon.
+
+1. Download [Snowery.dmg](https://github.com/d4nilx/Snowery/releases/latest/download/Snowery.dmg) and open it.
+2. Drag Snowery to Applications and open it.
+3. macOS will block the first launch, because the app is not notarized by Apple. Click **Done**, go to **System Settings → Privacy & Security** and click **Open Anyway**. You only do this once.
+
+Snowery has no main window and no Dock icon. Look for the snowflake in the menu bar, which is also where you quit.
+
+### Build it yourself
+
+You need a version of Xcode that supports macOS 27.3.
 
 **With Xcode:** clone the repository, open `Snowery.xcodeproj` and press **⌘R**.
 
@@ -63,8 +73,6 @@ xcodebuild -scheme Snowery -configuration Release -derivedDataPath build
 cp -R build/Build/Products/Release/Snowery.app /Applications/
 open /Applications/Snowery.app
 ```
-
-Snowery has no main window and no Dock icon. Look for the snowflake in the menu bar, which is also where you quit.
 
 ## Made to stay out of your way
 
